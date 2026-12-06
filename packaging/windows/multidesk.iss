@@ -52,6 +52,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 
 [Files]
 Source: "{#RootDir}\target\release\{#AppExe}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#RootDir}\target\release\{#GuiExe}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#RootDir}\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#RootDir}\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
 Source: "{#RootDir}\CHANGELOG.md"; DestDir: "{app}"; Flags: ignoreversion
