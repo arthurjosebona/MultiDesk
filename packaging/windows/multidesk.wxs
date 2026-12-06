@@ -2,7 +2,7 @@
 <!--
   Instalador MSI do multidesk (WiX Toolset v5).
 
-  Build (a partir da raiz do repositório, após `cargo build --release`):
+  Build (a partir da raiz do repositório, após o build de release do Cargo):
     wix build packaging/windows/multidesk.wxs -arch x64 -culture pt-BR ^
       -ext WixToolset.UI.wixext -ext WixToolset.Firewall.wixext ^
       -d Version=0.1.1 -d RootDir=. -o dist/multidesk.msi
