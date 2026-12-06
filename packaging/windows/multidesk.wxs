@@ -6,7 +6,7 @@
     wix build packaging/windows/multidesk.wxs -arch x64 -culture pt-BR ^
       -loc packaging/windows/firewall.pt-BR.wxl ^
       -ext WixToolset.UI.wixext -ext WixToolset.Firewall.wixext ^
-      -d Version=0.1.1 -d RootDir=. -o dist/multidesk.msi
+      -d Version=0.2.0 -d RootDir=. -o dist/multidesk.msi
 -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
      xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui"
@@ -50,6 +50,11 @@
         <Environment Id="PathEntry" Name="PATH" Value="[INSTALLFOLDER]" Permanent="no"
                      Part="last" Action="set" System="yes" />
       </Component>
+      <Component Id="GuiExecutable">
+        <File Id="MultideskGuiExe" Source="$(var.RootDir)\target\release\multidesk-gui.exe" KeyPath="yes">
+          <fw:FirewallException Id="MultideskGuiFirewall" Name="multidesk-gui" Scope="any" />
+        </File>
+      </Component>
       <Component Id="Readme">
         <File Source="$(var.RootDir)\README.md" />
       </Component>
@@ -64,16 +69,20 @@
       </Component>
     </ComponentGroup>
 
-    <!-- O multidesk é uma ferramenta de terminal: os atalhos abrem um console
-         que permanece aberto para exibir logs e mensagens de erro. -->
+    <!-- O atalho principal abre a interface gráfica. Os demais usam a CLI e
+         abrem um console que permanece aberto para exibir logs e erros. -->
     <ComponentGroup Id="StartMenu" Directory="AppMenuFolder">
       <Component Id="StartMenuShortcuts">
-        <Shortcut Id="ServerShortcut" Name="multidesk - Servidor"
+        <Shortcut Id="GuiShortcut" Name="multidesk"
+                  Description="Painel do multidesk: host, cliente, monitores e logs"
+                  Target="[INSTALLFOLDER]multidesk-gui.exe"
+                  WorkingDirectory="INSTALLFOLDER" Icon="multidesk.ico" />
+        <Shortcut Id="ServerShortcut" Name="multidesk (terminal) - Servidor"
                   Description="Inicia o multidesk no computador principal"
                   Target="[System64Folder]cmd.exe"
                   Arguments='/k ""[INSTALLFOLDER]multidesk.exe" server"'
                   WorkingDirectory="INSTALLFOLDER" Icon="multidesk.ico" />
-        <Shortcut Id="ClientShortcut" Name="multidesk - Cliente"
+        <Shortcut Id="ClientShortcut" Name="multidesk (terminal) - Cliente"
                   Description="Inicia o multidesk no computador secundário"
                   Target="[System64Folder]cmd.exe"
                   Arguments='/k ""[INSTALLFOLDER]multidesk.exe" client"'

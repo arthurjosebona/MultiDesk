@@ -107,15 +107,37 @@ impl FocusRouter {
         }
     }
 
-    /// Registra um cliente conectado. Retorna `false` se ele não está no layout.
+    /// Registra um cliente conectado. Retorna `true` se ele tem uma borda no
+    /// layout; clientes sem posição ficam conectados, mas inacessíveis até
+    /// serem posicionados com [`FocusRouter::set_neighbors`].
     pub fn peer_connected(&mut self, name: &str, screen: ScreenSize) -> bool {
-        match self.neighbors.values().find(|n| n.as_ref() == name) {
-            Some(n) => {
-                self.connected.insert(n.clone(), screen);
-                true
-            }
-            None => false,
+        let key = self.neighbors.values().find(|n| n.as_ref() == name).cloned();
+        let placed = key.is_some();
+        self.connected.insert(key.unwrap_or_else(|| name.into()), screen);
+        placed
+    }
+
+    /// Substitui o layout de vizinhos sem derrubar conexões.
+    ///
+    /// Se o cliente com foco deixar de estar no layout, o foco permanece com
+    /// ele até o cursor voltar, para não prender teclas no meio de um gesto.
+    pub fn set_neighbors<I, S>(&mut self, neighbors: I)
+    where
+        I: IntoIterator<Item = (Edge, S)>,
+        S: Into<Arc<str>>,
+    {
+        self.neighbors = neighbors.into_iter().map(|(e, n)| (e, n.into())).collect();
+        // Reaponta as chaves dos conectados para os `Arc` do novo layout.
+        let connected = std::mem::take(&mut self.connected);
+        for (name, screen) in connected {
+            let key = self.neighbors.values().find(|n| n.as_ref() == name.as_ref()).cloned().unwrap_or(name);
+            self.connected.insert(key, screen);
         }
+    }
+
+    /// Borda ocupada por um cliente, se houver.
+    pub fn edge_of(&self, name: &str) -> Option<Edge> {
+        self.neighbors.iter().find(|(_, n)| n.as_ref() == name).map(|(e, _)| *e)
     }
 
     /// Remove um cliente; se ele tinha o foco, o foco volta para o servidor.
@@ -415,9 +437,24 @@ mod tests {
     }
 
     #[test]
-    fn unknown_peer_is_not_registered() {
+    fn unplaced_peer_stays_connected_until_positioned() {
         let mut r = router();
-        assert!(!r.peer_connected("intruso", REMOTE));
+        assert!(!r.peer_connected("tablet", REMOTE));
+        assert_eq!(run(&mut r, mv(0.0, 500.0)).0, Decision::Pass);
+
+        r.set_neighbors([(Edge::Right, "notebook"), (Edge::Left, "tablet")]);
+        assert_eq!(r.edge_of("tablet"), Some(Edge::Left));
+        assert_eq!(run(&mut r, mv(0.0, 500.0)).0, Decision::Suppress);
+        assert_eq!(r.focused_peer(), Some("tablet"));
+    }
+
+    #[test]
+    fn layout_change_keeps_existing_connections() {
+        let mut r = router();
+        r.set_neighbors([(Edge::Bottom, "notebook")]);
+        assert_eq!(run(&mut r, mv(1919.0, 540.0)).0, Decision::Pass);
+        assert_eq!(run(&mut r, mv(960.0, 1079.0)).0, Decision::Suppress);
+        assert_eq!(r.focused_peer(), Some("notebook"));
     }
 
     #[test]

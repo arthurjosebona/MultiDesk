@@ -12,6 +12,8 @@ on:
       - ".github/workflows/release.yml"
       - "crates/multidesk-cli/Cargo.toml"
       - "crates/multidesk-cli/build.rs"
+      - "crates/multidesk-gui/Cargo.toml"
+      - "crates/multidesk-gui/build.rs"
   workflow_dispatch:
 
 permissions:
@@ -63,7 +65,7 @@ jobs:
           $v = "${{ steps.version.outputs.version }}"
           $name = "multidesk-$v-windows-x64-portable"
           New-Item -ItemType Directory -Force dist, $name | Out-Null
-          Copy-Item target/release/multidesk.exe, README.md, CHANGELOG.md, config/multidesk.example.toml, packaging/windows/portable.txt $name/
+          Copy-Item target/release/multidesk.exe, target/release/multidesk-gui.exe, README.md, CHANGELOG.md, config/multidesk.example.toml, packaging/windows/portable.txt $name/
           Copy-Item LICENSE "$name/LICENSE.txt"
           Compress-Archive -Path $name -DestinationPath "dist/$name.zip"
 
@@ -104,6 +106,7 @@ jobs:
           $p = Start-Process msiexec.exe -ArgumentList "/i `"$($msi.FullName)`" /qn /l*v msi.log" -Wait -PassThru
           if ($p.ExitCode -ne 0) { Get-Content msi.log -Tail 50; exit $p.ExitCode }
           & "$env:ProgramFiles\multidesk\multidesk.exe" --version
+          if (-not (Test-Path "$env:ProgramFiles\multidesk\multidesk-gui.exe")) { throw "multidesk-gui.exe não foi instalado" }
           $p = Start-Process msiexec.exe -ArgumentList "/x `"$($msi.FullName)`" /qn" -Wait -PassThru
           if ($p.ExitCode -ne 0) { exit $p.ExitCode }
           if (Test-Path "$env:ProgramFiles\multidesk\multidesk.exe") { throw "desinstalação não removeu os arquivos" }
@@ -116,6 +119,7 @@ jobs:
           $p = Start-Process $exe.FullName -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=setup.log" -Wait -PassThru
           if ($p.ExitCode -ne 0) { Get-Content setup.log -Tail 50; exit $p.ExitCode }
           & "$env:ProgramFiles\multidesk\multidesk.exe" --version
+          if (-not (Test-Path "$env:ProgramFiles\multidesk\multidesk-gui.exe")) { throw "multidesk-gui.exe não foi instalado" }
           $p = Start-Process "$env:ProgramFiles\multidesk\unins000.exe" -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART" -Wait -PassThru
           if ($p.ExitCode -ne 0) { exit $p.ExitCode }
 
@@ -138,7 +142,7 @@ jobs:
           tool: cargo-deb,cargo-generate-rpm
 
       - name: Dependências do sistema
-        run: sudo apt-get update && sudo apt-get install -y pkg-config libasound2-dev libx11-dev libxtst-dev libxi-dev desktop-file-utils
+        run: sudo apt-get update && sudo apt-get install -y pkg-config libasound2-dev libx11-dev libxtst-dev libxi-dev libxkbcommon-dev libwayland-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libgl1-mesa-dev desktop-file-utils
 
       - name: Versão
         id: version
@@ -155,7 +159,7 @@ jobs:
           v=${{ steps.version.outputs.version }}
           name="multidesk-$v-linux-x64"
           mkdir -p dist "$name"
-          cp target/release/multidesk README.md CHANGELOG.md LICENSE config/multidesk.example.toml "$name/"
+          cp target/release/multidesk target/release/multidesk-gui README.md CHANGELOG.md LICENSE config/multidesk.example.toml "$name/"
           tar czf "dist/$name.tar.gz" "$name"
 
       - name: Pacote Debian/Ubuntu (.deb)
@@ -171,6 +175,7 @@ jobs:
         run: |
           sudo apt-get install -y ./dist/*.deb
           multidesk --version
+          test -x /usr/bin/multidesk-gui
           sudo apt-get remove -y multidesk
 
       - name: Teste do AppImage

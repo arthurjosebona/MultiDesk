@@ -1,7 +1,7 @@
 ﻿; Instalador .exe do multidesk (Inno Setup 6).
 ;
 ; Build (a partir da raiz do repositório, após `cargo build --release`):
-;   iscc /DAppVersion=0.1.1 /DRootDir=%CD% /Odist packaging\windows\multidesk.iss
+;   iscc /DAppVersion=0.2.0 /DRootDir=%CD% /Odist packaging\windows\multidesk.iss
 
 #ifndef AppVersion
   #define AppVersion "0.0.0"
@@ -12,6 +12,7 @@
 
 #define AppName "multidesk"
 #define AppExe "multidesk.exe"
+#define GuiExe "multidesk-gui.exe"
 #define AppUrl "https://github.com/arthurjosebona/MultiDesk"
 
 [Setup]
@@ -30,7 +31,7 @@ DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes
 LicenseFile={#RootDir}\LICENSE
 SetupIconFile={#RootDir}\packaging\assets\multidesk.ico
-UninstallDisplayIcon={app}\{#AppExe}
+UninstallDisplayIcon={app}\{#GuiExe}
 OutputBaseFilename=multidesk-{#AppVersion}-windows-x64-setup
 Compression=lzma2/max
 SolidCompression=yes
@@ -57,22 +58,27 @@ Source: "{#RootDir}\CHANGELOG.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#RootDir}\config\multidesk.example.toml"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-; Ferramenta de terminal: os atalhos abrem um console que permanece aberto.
-Name: "{group}\multidesk - Servidor"; Filename: "{cmd}"; Parameters: "/k """"{app}\{#AppExe}"" server"""; WorkingDir: "{app}"; IconFilename: "{app}\{#AppExe}"
-Name: "{group}\multidesk - Cliente"; Filename: "{cmd}"; Parameters: "/k """"{app}\{#AppExe}"" client"""; WorkingDir: "{app}"; IconFilename: "{app}\{#AppExe}"
+; Atalho principal: interface gráfica. Os atalhos "(terminal)" usam a CLI e
+; abrem um console que permanece aberto.
+Name: "{group}\multidesk"; Filename: "{app}\{#GuiExe}"; WorkingDir: "{app}"; Comment: "Painel do multidesk: host, cliente, monitores e logs"
+Name: "{group}\multidesk (terminal) - Servidor"; Filename: "{cmd}"; Parameters: "/k """"{app}\{#AppExe}"" server"""; WorkingDir: "{app}"; IconFilename: "{app}\{#AppExe}"
+Name: "{group}\multidesk (terminal) - Cliente"; Filename: "{cmd}"; Parameters: "/k """"{app}\{#AppExe}"" client"""; WorkingDir: "{app}"; IconFilename: "{app}\{#AppExe}"
 Name: "{group}\multidesk - Dispositivos de áudio"; Filename: "{cmd}"; Parameters: "/k """"{app}\{#AppExe}"" devices"""; WorkingDir: "{app}"; IconFilename: "{app}\{#AppExe}"
 Name: "{group}\Leia-me"; Filename: "{app}\README.md"
 Name: "{group}\{cm:UninstallProgram,{#AppName}}"; Filename: "{uninstallexe}"
-Name: "{autodesktop}\multidesk - Servidor"; Filename: "{cmd}"; Parameters: "/k """"{app}\{#AppExe}"" server"""; WorkingDir: "{app}"; IconFilename: "{app}\{#AppExe}"; Tasks: desktopicon
+Name: "{autodesktop}\multidesk"; Filename: "{app}\{#GuiExe}"; WorkingDir: "{app}"; Tasks: desktopicon
 
 [Registry]
 Root: HKLM; Subkey: "SYSTEM\CurrentControlSet\Control\Session Manager\Environment"; ValueType: expandsz; ValueName: "Path"; ValueData: "{olddata};{app}"; Tasks: addtopath; Check: NeedsAddPath(ExpandConstant('{app}'))
 
 [Run]
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""multidesk"" dir=in action=allow program=""{app}\{#AppExe}"" enable=yes"; Flags: runhidden; Tasks: firewall; StatusMsg: "Configurando o Firewall do Windows..."
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""multidesk-gui"" dir=in action=allow program=""{app}\{#GuiExe}"" enable=yes"; Flags: runhidden; Tasks: firewall
+Filename: "{app}\{#GuiExe}"; Description: "Abrir o multidesk"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""multidesk"" program=""{app}\{#AppExe}"""; Flags: runhidden; RunOnceId: "RemoveFirewallRule"
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""multidesk-gui"" program=""{app}\{#GuiExe}"""; Flags: runhidden; RunOnceId: "RemoveGuiFirewallRule"
 
 [Code]
 const

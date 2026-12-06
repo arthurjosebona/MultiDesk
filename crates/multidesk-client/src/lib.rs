@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 use anyhow::{bail, Context, Result};
 use multidesk_audio::{AudioLink, AudioLinkConfig};
 use multidesk_core::config::Config;
+use multidesk_core::events::{EventSink, ServiceEvent};
 use multidesk_core::input::{InputEvent, ScreenSize};
 use multidesk_core::protocol::ControlMessage;
 use multidesk_core::transport::client_handshake;
@@ -35,6 +36,11 @@ enum InjectCmd {
 
 /// Executa o cliente indefinidamente, reconectando quando a sessão cai.
 pub async fn run(config: Config, server_override: Option<String>) -> Result<()> {
+    run_with(config, server_override, EventSink::none()).await
+}
+
+/// Como [`run`], emitindo eventos de status em `events`.
+pub async fn run_with(config: Config, server_override: Option<String>, events: EventSink) -> Result<()> {
     let server = server_override
         .or_else(|| config.client.server.clone())
         .context("defina o endereço do servidor em [client].server ou via --server")?;
@@ -45,10 +51,19 @@ pub async fn run(config: Config, server_override: Option<String>) -> Result<()> 
     tracing::info!(name = %config.name, %server, width = screen.width, height = screen.height, "cliente multidesk iniciado");
 
     loop {
-        match session(&config, &server, screen, &inject).await {
-            Ok(()) => tracing::info!("sessão encerrada"),
-            Err(e) => tracing::warn!("sessão encerrada: {e:#}"),
-        }
+        events.emit(ServiceEvent::ClientConnecting { server: server.clone() });
+        let reason = match session(&config, &server, screen, &inject, &events).await {
+            Ok(()) => {
+                tracing::info!("sessão encerrada");
+                "sessão encerrada".to_string()
+            }
+            Err(e) => {
+                tracing::warn!("sessão encerrada: {e:#}");
+                format!("{e:#}")
+            }
+        };
+        events.emit(ServiceEvent::ClientFocus { active: false });
+        events.emit(ServiceEvent::ClientDisconnected { reason });
         // Nunca deixe teclas "presas" após uma queda de conexão.
         let _ = inject.send(InjectCmd::ReleaseAll);
         tracing::info!("nova tentativa em {}s", retry.as_secs());
@@ -82,6 +97,7 @@ async fn session(
     server: &str,
     screen: ScreenSize,
     inject: &std_mpsc::Sender<InjectCmd>,
+    events: &EventSink,
 ) -> Result<()> {
     let psk = config.shared_key()?;
     let stream = tokio::time::timeout(CONNECT_TIMEOUT, TcpStream::connect(server))
@@ -124,6 +140,7 @@ async fn session(
     let server_audio_port = match welcome {
         ControlMessage::Welcome { name, audio_port } => {
             tracing::info!(server = %name, addr = %server_addr, "conectado");
+            events.emit(ServiceEvent::ClientConnected { server_name: name, addr: server_addr });
             audio_port
         }
         ControlMessage::Bye { reason } => bail!("servidor recusou a conexão: {reason}"),
@@ -143,7 +160,12 @@ async fn session(
             {
                 Ok(link) => {
                     tracing::info!(%remote, "áudio conectado");
-                    Some(StopOnDrop(Some(link)))
+                    events.emit(ServiceEvent::AudioActive { peer: server_addr.to_string(), active: true });
+                    Some(StopOnDrop {
+                        link: Some(link),
+                        events: events.clone(),
+                        peer: server_addr.to_string(),
+                    })
                 }
                 Err(e) => {
                     tracing::error!(%e, "não foi possível iniciar o áudio");
@@ -171,10 +193,12 @@ async fn session(
                     ControlMessage::Enter { x, y } => {
                         tracing::debug!(x, y, "foco recebido");
                         send_inject(InjectCmd::Warp(x, y))?;
+                        events.emit(ServiceEvent::ClientFocus { active: true });
                     }
                     ControlMessage::Leave => {
                         tracing::debug!("foco devolvido ao servidor");
                         send_inject(InjectCmd::ReleaseAll)?;
+                        events.emit(ServiceEvent::ClientFocus { active: false });
                     }
                     ControlMessage::Ping(n) => sender.send(&ControlMessage::Pong(n)).await?,
                     ControlMessage::Pong(_) => {}
@@ -197,12 +221,24 @@ async fn session(
 }
 
 /// Encerra o enlace de áudio fora do runtime assíncrono.
-struct StopOnDrop(Option<AudioLink>);
+struct StopOnDrop {
+    link: Option<AudioLink>,
+    events: EventSink,
+    peer: String,
+}
 
 impl Drop for StopOnDrop {
     fn drop(&mut self) {
-        if let Some(link) = self.0.take() {
-            tokio::task::spawn_blocking(move || link.stop());
+        if let Some(link) = self.link.take() {
+            match tokio::runtime::Handle::try_current() {
+                Ok(handle) => {
+                    handle.spawn_blocking(move || link.stop());
+                }
+                Err(_) => {
+                    std::thread::spawn(move || link.stop());
+                }
+            }
         }
+        self.events.emit(ServiceEvent::AudioActive { peer: self.peer.clone(), active: false });
     }
 }

@@ -27,7 +27,6 @@ clap.workspace = true
 anyhow.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
-directories.workspace = true
 
 [lints]
 workspace = true
@@ -49,9 +48,11 @@ Compartilha mouse e teclado entre computadores da mesma rede local e \
 encaminha áudio em tempo real nos dois sentidos, com tráfego cifrado."""
 section = "utils"
 priority = "optional"
-depends = "$auto"
+# A interface carrega OpenGL e xkbcommon dinamicamente (não detectados pelo $auto).
+depends = "$auto, libgl1, libxkbcommon0"
 assets = [
     ["target/release/multidesk", "usr/bin/", "755"],
+    ["target/release/multidesk-gui", "usr/bin/", "755"],
     ["../../README.md", "usr/share/doc/multidesk/README.md", "644"],
     ["../../CHANGELOG.md", "usr/share/doc/multidesk/CHANGELOG.md", "644"],
     ["../../config/multidesk.example.toml", "usr/share/doc/multidesk/multidesk.example.toml", "644"],
@@ -66,6 +67,7 @@ license = "MIT"
 url = "https://github.com/arthurjosebona/MultiDesk"
 assets = [
     { source = "target/release/multidesk", dest = "/usr/bin/multidesk", mode = "755" },
+    { source = "target/release/multidesk-gui", dest = "/usr/bin/multidesk-gui", mode = "755" },
     { source = "../../README.md", dest = "/usr/share/doc/multidesk/README.md", mode = "644", doc = true },
     { source = "../../CHANGELOG.md", dest = "/usr/share/doc/multidesk/CHANGELOG.md", mode = "644", doc = true },
     { source = "../../LICENSE", dest = "/usr/share/licenses/multidesk/LICENSE", mode = "644" },

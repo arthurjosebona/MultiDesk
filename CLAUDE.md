@@ -20,20 +20,25 @@ notebook.
 ## Comandos
 
 ```powershell
-cargo build                                   # build de desenvolvimento (binário `multidesk`)
+cargo build                                   # build de desenvolvimento (`multidesk` e `multidesk-gui`)
 cargo build --release                         # binário otimizado em target/release/
 cargo test --workspace                        # todos os testes
 cargo test -p multidesk-core                  # testes de um crate
 cargo test -p multidesk-core topology         # testes cujo nome contém "topology"
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all
-cargo run -- devices                          # lista dispositivos de áudio
-cargo run -- -v server                        # servidor com logs de debug
-cargo run -- client --server 192.168.0.10:24800
+cargo run -p multidesk-gui                    # interface gráfica
+cargo run --bin multidesk -- devices           # lista dispositivos de áudio
+cargo run --bin multidesk -- -v server         # servidor com logs de debug
+cargo run --bin multidesk -- client --server 192.168.0.10:24800
 ```
 
 No Linux, o build precisa de: `pkg-config libasound2-dev libx11-dev libxtst-dev libxi-dev`
-(e `libevdev-dev` para a feature `linux-grab`). No Windows, das MSVC Build Tools.
+(e `libevdev-dev` para a feature `linux-grab`); a interface gráfica também usa
+`libxkbcommon-dev libgl1-mesa-dev`. No Windows, das MSVC Build Tools.
+
+`MULTIDESK_GUI_SNAPSHOT=<pasta> cargo run -p multidesk-gui` abre a interface,
+salva um PNG de cada tela na pasta e fecha — útil para conferir mudanças visuais.
 
 O CI (`.github/workflows/ci.yml`) roda fmt, clippy com `-D warnings` e os testes
 em Windows e Ubuntu. Deixe os três passando antes de concluir qualquer tarefa.
@@ -73,11 +78,21 @@ crates/
   multidesk-daemon/  servidor: listener TCP, sessões, captura → roteador → clientes
   multidesk-client/  cliente: conexão com reconexão, injeção, áudio
   multidesk-cli/     binário `multidesk` (clap): init, server, client, devices, keygen
+  multidesk-gui/     binário `multidesk-gui` (egui/eframe 0.38, Rust >= 1.95)
+    app.rs           janela: barra de IPs, navegação, barra de status, modo snapshot
+    services.rs      Controller: roda servidor/cliente em runtimes tokio próprios
+    logs.rs          camada tracing → buffer exibido na tela de logs
+    net.rs           descoberta e ordenação dos IPs locais
+    views/           telas host, client, layout (editor de monitores), logs
 ```
 
 Regra de dependência: `core` não depende de nenhum outro crate interno nem de
 APIs de plataforma. `input` e `audio` dependem só de `core`. `daemon` e `client`
-compõem os anteriores. `cli` só faz parsing de argumentos e chama `run`.
+compõem os anteriores. `cli` só faz parsing de argumentos e chama `run`; `gui`
+chama `run_with` e acompanha o estado por `multidesk_core::events::ServiceEvent`.
+
+A GUI exige Rust 1.95 (`rust-version` próprio no crate); os demais crates
+mantêm a MSRV 1.80 do workspace.
 
 ## Invariantes de arquitetura
 
@@ -99,11 +114,16 @@ Mantenha estas regras ao alterar o código:
 7. **Teclas presas**: o cliente libera teclas e botões pressionados ao
    receber `Leave` e ao perder a conexão. Preserve esse comportamento.
 8. `unsafe` é proibido no workspace (`unsafe_code = "forbid"`).
+9. **Captura única por processo**: `rdev::grab` só pode ser iniciado uma vez;
+   o daemon usa um `CaptureHub` global que encaminha eventos ao servidor
+   ativo. Parar e reiniciar o host na GUI reaproveita a mesma captura.
+10. **GUI não bloqueia**: a thread da interface nunca espera rede ou áudio;
+    serviços rodam em runtimes próprios e reportam por `EventSink`.
 
 ## Convenções
 
 - Rust 2021, MSRV 1.80, `rustfmt.toml` com largura 110.
-- Erros: `thiserror` nas bibliotecas, `anyhow` apenas em `daemon`, `client` e `cli`.
+- Erros: `thiserror` nas bibliotecas, `anyhow` apenas em `daemon`, `client`, `cli` e `gui`.
 - Logs com `tracing`; mensagens voltadas ao usuário em português.
 - Comentários e documentação em português; identificadores em inglês.
 - Lógica nova deve nascer testável em `multidesk-core` sempre que possível;

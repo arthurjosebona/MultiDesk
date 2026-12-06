@@ -126,24 +126,8 @@ fn init_tracing(verbose: u8) {
     tracing_subscriber::fmt().with_env_filter(filter).with_target(false).init();
 }
 
-/// Arquivo que, ao lado do executável, ativa o modo portátil.
-const PORTABLE_MARKER: &str = "portable.txt";
-const CONFIG_FILE: &str = "multidesk.toml";
-
-/// Caminho padrão da configuração.
-///
-/// No modo portátil (arquivo `portable.txt` ou `multidesk.toml` ao lado do
-/// executável) a configuração fica na pasta do próprio executável. Caso
-/// contrário, no diretório de configuração do usuário.
 fn default_config_path() -> Result<PathBuf> {
-    if let Some(dir) = std::env::current_exe().ok().as_deref().and_then(Path::parent) {
-        if dir.join(PORTABLE_MARKER).is_file() || dir.join(CONFIG_FILE).is_file() {
-            return Ok(dir.join(CONFIG_FILE));
-        }
-    }
-    let dirs = directories::ProjectDirs::from("", "", "multidesk")
-        .context("não foi possível determinar o diretório de configuração do usuário")?;
-    Ok(dirs.config_dir().join(CONFIG_FILE))
+    Ok(Config::default_path()?)
 }
 
 fn load(path: &Path) -> Result<Config> {
@@ -155,16 +139,6 @@ fn load(path: &Path) -> Result<Config> {
         );
     }
     Ok(Config::load(path)?)
-}
-
-fn hostname() -> String {
-    ["COMPUTERNAME", "HOSTNAME"]
-        .iter()
-        .find_map(|v| std::env::var(v).ok())
-        .or_else(|| std::fs::read_to_string("/etc/hostname").ok())
-        .map(|s| s.trim().to_lowercase())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "multidesk".into())
 }
 
 fn init(path: &Path, role: Role, name: Option<String>, secret: Option<String>, force: bool) -> Result<()> {
@@ -179,7 +153,7 @@ fn init(path: &Path, role: Role, name: Option<String>, secret: Option<String>, f
         Role::Server => TemplateRole::Server,
         Role::Client => TemplateRole::Client,
     };
-    let text = Config::template(role, &name.unwrap_or_else(hostname), &key);
+    let text = Config::template(role, &name.unwrap_or_else(multidesk_core::config::default_name), &key);
     // Garante que o modelo gerado é sempre válido.
     Config::from_toml_str(&text)?;
 

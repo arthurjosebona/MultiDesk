@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# Gera o AppImage do multidesk a partir de target/release/multidesk.
+# Gera o AppImage do multidesk a partir de target/release/{multidesk,multidesk-gui}.
+# Sem argumentos o AppImage abre a interface gráfica; com argumentos, repassa à CLI
+# (ex.: ./multidesk.AppImage server).
 # Uso: packaging/linux/build-appimage.sh <versão> <diretório-de-saída>
 set -euo pipefail
 
@@ -13,6 +15,7 @@ mkdir -p "$APPDIR/usr/bin" "$APPDIR/usr/share/applications" \
          "$APPDIR/usr/share/icons/hicolor/256x256/apps" "$APPDIR/usr/share/doc/multidesk"
 
 install -m755 "$ROOT/target/release/multidesk" "$APPDIR/usr/bin/multidesk"
+install -m755 "$ROOT/target/release/multidesk-gui" "$APPDIR/usr/bin/multidesk-gui"
 install -m644 "$ROOT/packaging/linux/appimage/multidesk.desktop" "$APPDIR/usr/share/applications/multidesk.desktop"
 install -m644 "$ROOT/packaging/assets/multidesk-256.png" "$APPDIR/usr/share/icons/hicolor/256x256/apps/multidesk.png"
 install -m644 "$ROOT/README.md" "$ROOT/LICENSE" "$ROOT/config/multidesk.example.toml" "$APPDIR/usr/share/doc/multidesk/"
@@ -24,6 +27,9 @@ ln -s multidesk.png "$APPDIR/.DirIcon"
 cat > "$APPDIR/AppRun" <<'APPRUN'
 #!/bin/sh
 HERE="$(dirname "$(readlink -f "$0")")"
+if [ "$#" -eq 0 ]; then
+  exec "$HERE/usr/bin/multidesk-gui"
+fi
 exec "$HERE/usr/bin/multidesk" "$@"
 APPRUN
 chmod 755 "$APPDIR/AppRun"

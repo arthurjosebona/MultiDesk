@@ -12,11 +12,13 @@
 //! - [`topology`]: roteador de foco que decide quando o cursor muda de tela.
 //! - [`audio`]: formato de fio, codec PCM, resampler e jitter buffer.
 //! - [`config`]: arquivo de configuração TOML.
+//! - [`events`]: eventos de status para interfaces gráficas.
 
 pub mod audio;
 pub mod config;
 pub mod crypto;
 pub mod error;
+pub mod events;
 pub mod input;
 pub mod protocol;
 pub mod topology;

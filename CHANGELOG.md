@@ -6,6 +6,30 @@ e o projeto adota [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
 ## [Não lançado]
 
+## [0.2.0] - 2026-12-06
+
+### Adicionado
+- Interface gráfica `multidesk-gui` (egui/eframe), que abre em janela normal
+  (1180×760, centralizada, sem tela cheia):
+  - IPs locais sempre visíveis no topo, com clique para copiar e adaptadores
+    virtuais (WSL, Hyper-V, VPN) agrupados em "+N";
+  - tela **Host**: iniciar/parar o servidor, endereços para os clientes, nome,
+    porta, chave compartilhada (mostrar, copiar, gerar) e áudio;
+  - tela **Cliente**: endereço do host, chave, reconexão e áudio (incluindo
+    loopback do sistema no Windows);
+  - tela **Monitores**: editor de arrastar e soltar para posicionar cada
+    cliente em uma borda da tela do host, aplicado ao vivo;
+  - tela **Logs**: filtros por nível e texto, nível de captura ajustável,
+    copiar e salvar em arquivo.
+- Instaladores e pacotes passam a incluir `multidesk-gui`, que vira o atalho
+  principal; o AppImage abre a interface quando executado sem argumentos.
+
+### Alterado
+- O servidor aceita clientes ainda não posicionados no layout (ficam
+  conectados até receberem uma borda) e permite trocar o layout em execução.
+- `multidesk-daemon` e `multidesk-client` expõem `run_with`, com eventos de
+  status para a interface.
+
 ## [0.1.1] - 2026-12-06
 
 Primeira versão de teste com pacotes binários.
@@ -42,6 +66,7 @@ Versão inicial do código (tag sem pacotes binários publicados).
   `keygen` e `config-path`.
 - Binário Windows declarado como "DPI aware" (Per-Monitor V2).
 
-[Não lançado]: https://github.com/arthurjosebona/MultiDesk/compare/v0.1.1...HEAD
+[Não lançado]: https://github.com/arthurjosebona/MultiDesk/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/arthurjosebona/MultiDesk/releases/tag/v0.2.0
 [0.1.1]: https://github.com/arthurjosebona/MultiDesk/releases/tag/v0.1.1
 [0.1.0]: https://github.com/arthurjosebona/MultiDesk/releases/tag/v0.1.0

@@ -17,9 +17,11 @@ notebook, enquanto o som do notebook toca no mesmo fone.
 - 🎧 **Áudio bidirecional** de baixa latência: microfone do principal → cliente
   e áudio do sistema do cliente → fone do principal.
 - 🔒 **Tráfego cifrado e autenticado** (ChaCha20-Poly1305, chave de 256 bits).
+- 🪟 **Interface gráfica** com telas de host e cliente, editor de posição dos
+  monitores (arrastar e soltar) e visualizador de logs — além da CLI.
 - 🦀 **Rust**, sem `unsafe`, multiplataforma (Windows e Linux/X11).
 
-> Status: **v0.1.0 — primeira versão de teste**. A base funcional está pronta; veja as
+> Status: **v0.1.x — versão de teste**. A base funcional está pronta; veja as
 > [limitações conhecidas](#limitações-conhecidas).
 
 ## Como funciona
@@ -60,18 +62,26 @@ Confira a integridade com `SHA256SUMS.txt`. O executável do Windows não é
 assinado digitalmente, então o SmartScreen pode exibir um aviso: clique em
 "Mais informações" → "Executar assim mesmo".
 
+Todos os pacotes trazem dois programas: **`multidesk-gui`**, a interface
+gráfica (é o atalho "multidesk" do Menu Iniciar/menu de aplicativos), e
+**`multidesk`**, a linha de comando. O AppImage abre a interface quando
+executado sem argumentos e repassa à CLI quando há argumentos
+(`./multidesk-*.AppImage server`).
+
 **Modo portátil (Windows):** se existir `portable.txt` (ou `multidesk.toml`)
-ao lado do `multidesk.exe`, a configuração é lida e gravada nessa pasta.
+ao lado dos executáveis, a configuração é lida e gravada nessa pasta.
 
 ### Compilando a partir do código
 
 #### Pré-requisitos
 
-- [Rust](https://rustup.rs) 1.80 ou superior.
+- [Rust](https://rustup.rs) 1.80 ou superior para a CLI; 1.95 ou superior para a
+  interface gráfica (exigência do egui/eframe).
 - **Windows:** Visual Studio Build Tools com a carga "Desenvolvimento para desktop com C++".
 - **Linux (X11):**
   ```bash
-  sudo apt install pkg-config libasound2-dev libx11-dev libxtst-dev libxi-dev
+  sudo apt install pkg-config libasound2-dev libx11-dev libxtst-dev libxi-dev \
+    libxkbcommon-dev libgl1-mesa-dev
   ```
 
 #### Build
@@ -82,12 +92,34 @@ cd MultiDesk
 cargo build --release
 ```
 
-O binário fica em `target/release/multidesk` (`multidesk.exe` no Windows).
-Copie-o para os dois computadores ou compile em cada um.
+Os binários ficam em `target/release/`: `multidesk-gui` (interface) e
+`multidesk` (CLI), com `.exe` no Windows. Copie-os para os dois computadores ou
+compile em cada um. Para compilar só a CLI: `cargo build --release -p multidesk-cli`.
 
 ## Uso rápido
 
-### 1. No computador principal (servidor)
+### Pela interface gráfica
+
+Abra o **multidesk** nos dois computadores. A janela abre em tamanho normal
+(não em tela cheia) e o topo mostra sempre os IPs deste computador — clique
+em um IP para copiá-lo.
+
+1. **No computador principal**, aba **Host**: confira o nome, copie a chave
+   compartilhada (📋) e clique em **Iniciar host**.
+2. **No notebook**, aba **Cliente**: informe o endereço do host (um dos IPs
+   do topo da tela do principal, com a porta, ex.: `192.168.0.10:24800`),
+   cole a chave, escolha os dispositivos de áudio e clique em **Conectar**.
+3. **No principal**, aba **Monitores**: arraste o cartão do notebook para a
+   borda da tela do host onde ele fica fisicamente (esquerda, direita, acima
+   ou abaixo). A mudança vale na hora, sem reiniciar o host.
+4. A aba **Logs** mostra conexões, foco e áudio em tempo real, com filtro por
+   nível e texto, e permite copiar ou salvar as linhas.
+
+As configurações são gravadas no mesmo `multidesk.toml` usado pela CLI.
+
+### Pela linha de comando
+
+#### 1. No computador principal (servidor)
 
 ```bash
 multidesk init --role server --name desktop
@@ -103,7 +135,7 @@ name = "notebook"
 edge = "right"
 ```
 
-### 2. No computador secundário (cliente)
+#### 2. No computador secundário (cliente)
 
 ```bash
 multidesk init --role client --name notebook --secret <chave-do-servidor>
@@ -111,7 +143,7 @@ multidesk init --role client --name notebook --secret <chave-do-servidor>
 
 Ajuste `[client].server` com o IP do computador principal.
 
-### 3. Inicie
+#### 3. Inicie
 
 ```bash
 # no principal
@@ -203,6 +235,8 @@ controlar o teclado do cliente.
 ## Desenvolvimento
 
 ```bash
+cargo run -p multidesk-gui          # interface gráfica
+cargo run --bin multidesk -- server  # CLI
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all

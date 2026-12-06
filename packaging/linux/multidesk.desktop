@@ -1,19 +1,11 @@
 [Desktop Entry]
 Type=Application
-Name=multidesk (servidor)
+Name=multidesk
 GenericName=Compartilhamento de periféricos e áudio
 Comment=Compartilhe mouse, teclado e áudio entre computadores da rede local
-Exec=sh -c "multidesk server; echo; echo 'Pressione Enter para fechar'; read -r _"
+Exec=multidesk-gui
 Icon=multidesk
-Terminal=true
+Terminal=false
+StartupWMClass=multidesk
 Categories=Utility;Network;
 Keywords=kvm;mouse;teclado;keyboard;audio;discord;
-Actions=client;devices;
-
-[Desktop Action client]
-Name=Iniciar como cliente
-Exec=sh -c "multidesk client; echo; echo 'Pressione Enter para fechar'; read -r _"
-
-[Desktop Action devices]
-Name=Listar dispositivos de áudio
-Exec=sh -c "multidesk devices; echo; echo 'Pressione Enter para fechar'; read -r _"

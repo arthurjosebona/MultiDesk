@@ -1,0 +1,41 @@
+[package]
+name = "multidesk-gui"
+description = "Interface gráfica do multidesk."
+version.workspace = true
+edition.workspace = true
+# eframe/egui 0.38 exigem Rust 1.95; os demais crates seguem a MSRV do workspace.
+rust-version = "1.95"
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "multidesk-gui"
+path = "src/main.rs"
+
+[features]
+default = []
+linux-grab = ["multidesk-input/linux-grab"]
+
+[dependencies]
+multidesk-core.workspace = true
+multidesk-input.workspace = true
+multidesk-audio.workspace = true
+multidesk-daemon.workspace = true
+multidesk-client.workspace = true
+tokio.workspace = true
+anyhow.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+parking_lot.workspace = true
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+egui = { version = "0.38", default-features = false, features = ["monochrome_emoji_fonts"] }
+eframe = { version = "0.38", default-features = false, features = ["default_fonts", "glow", "wayland", "x11", "accesskit"] }
+if-addrs = "0.15"
+image = { version = "0.25", default-features = false, features = ["png"] }
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
+
+[lints]
+workspace = true

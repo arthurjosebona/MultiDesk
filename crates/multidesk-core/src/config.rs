@@ -5,7 +5,7 @@
 
 use std::collections::HashSet;
 use std::net::SocketAddr;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
@@ -14,6 +14,11 @@ use crate::crypto::SharedKey;
 use crate::input::ScreenSize;
 use crate::topology::Edge;
 use crate::{Error, Result, DEFAULT_AUDIO_PORT, DEFAULT_CONTROL_PORT};
+
+/// Nome do arquivo de configuração.
+pub const CONFIG_FILE: &str = "multidesk.toml";
+/// Arquivo que, ao lado do executável, ativa o modo portátil.
+pub const PORTABLE_MARKER: &str = "portable.txt";
 
 /// Configuração completa de um nó.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -162,6 +167,33 @@ impl Config {
         Ok(())
     }
 
+    /// Caminho padrão do arquivo de configuração.
+    ///
+    /// No modo portátil (arquivo [`PORTABLE_MARKER`] ou [`CONFIG_FILE`] ao
+    /// lado do executável) a configuração fica na pasta do executável; caso
+    /// contrário, no diretório de configuração do usuário.
+    pub fn default_path() -> Result<PathBuf> {
+        if let Some(dir) = std::env::current_exe().ok().as_deref().and_then(Path::parent) {
+            if dir.join(PORTABLE_MARKER).is_file() || dir.join(CONFIG_FILE).is_file() {
+                return Ok(dir.join(CONFIG_FILE));
+            }
+        }
+        let dirs = directories::ProjectDirs::from("", "", "multidesk")
+            .ok_or_else(|| Error::Config("diretório de configuração do usuário indisponível".into()))?;
+        Ok(dirs.config_dir().join(CONFIG_FILE))
+    }
+
+    /// Grava a configuração (validada) em `path`, criando diretórios.
+    pub fn save(&self, path: &Path) -> Result<()> {
+        self.validate()?;
+        let text = toml::to_string_pretty(self).map_err(|e| Error::Config(e.to_string()))?;
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        std::fs::write(path, text)?;
+        Ok(())
+    }
+
     pub fn shared_key(&self) -> Result<SharedKey> {
         SharedKey::from_hex(&self.secret)
     }
@@ -220,6 +252,17 @@ target_latency_ms = 40
             ),
         }
     }
+}
+
+/// Nome padrão deste computador (nome do host, em minúsculas).
+pub fn default_name() -> String {
+    ["COMPUTERNAME", "HOSTNAME"]
+        .iter()
+        .find_map(|v| std::env::var(v).ok())
+        .or_else(|| std::fs::read_to_string("/etc/hostname").ok())
+        .map(|s| s.trim().to_lowercase())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "multidesk".into())
 }
 
 /// Papel para geração de modelo de configuração.
@@ -294,6 +337,17 @@ mod tests {
         );
         assert!(Config::from_toml_str(&dup).is_err());
         assert!(Config::from_toml_str("name='a'\nsecret='123'\n").is_err());
+    }
+
+    #[test]
+    fn save_and_reload_roundtrip() {
+        let text = Config::template(TemplateRole::Server, "desktop", &SharedKey::generate());
+        let cfg = Config::from_toml_str(&text).unwrap();
+        let dir = std::env::temp_dir().join(format!("multidesk-test-{}", std::process::id()));
+        let path = dir.join(CONFIG_FILE);
+        cfg.save(&path).unwrap();
+        assert_eq!(Config::load(&path).unwrap(), cfg);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

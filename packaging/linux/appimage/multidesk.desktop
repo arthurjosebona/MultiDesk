@@ -2,7 +2,8 @@
 Type=Application
 Name=multidesk
 Comment=Compartilhe mouse, teclado e áudio entre computadores da rede local
-Exec=multidesk
+Exec=multidesk-gui
 Icon=multidesk
-Terminal=true
+Terminal=false
+StartupWMClass=multidesk
 Categories=Utility;Network;
