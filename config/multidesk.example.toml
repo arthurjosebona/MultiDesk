@@ -1,0 +1,44 @@
+# Exemplo de configuração do multidesk.
+# Gere a sua com: multidesk init --role server   (ou --role client)
+# Local padrão: veja `multidesk config-path`.
+
+# Nome deste computador. No servidor, os nomes dos clientes devem bater com
+# os nomes declarados em [[server.neighbors]].
+name = "desktop"
+
+# Chave compartilhada de 256 bits (64 caracteres hex). Deve ser IDÊNTICA em
+# todos os computadores. Gere com `multidesk keygen`. Nunca publique a sua.
+secret = "0000000000000000000000000000000000000000000000000000000000000000"
+
+# ---------------------------------------------------------------------------
+# Usado por `multidesk server` (computador principal)
+# ---------------------------------------------------------------------------
+[server]
+listen = "0.0.0.0:24800"
+
+[[server.neighbors]]
+name = "notebook"
+edge = "right"          # left | right | top | bottom
+
+# Sobrescreve a resolução detectada (útil com múltiplos monitores).
+# [server.screen]
+# width = 1920
+# height = 1080
+
+# ---------------------------------------------------------------------------
+# Usado por `multidesk client` (computador secundário)
+# ---------------------------------------------------------------------------
+[client]
+server = "192.168.0.10:24800"
+reconnect_secs = 3
+
+# ---------------------------------------------------------------------------
+# Áudio (ambos os papéis)
+# ---------------------------------------------------------------------------
+[audio]
+enabled = true
+port = 24801            # servidor: porta fixa; cliente: 0 = automática
+# "default" | "loopback" | "loopback:<saída>" | parte do nome do dispositivo
+capture = "default"
+playback = "default"
+target_latency_ms = 40

@@ -1,0 +1,91 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag existente a publicar (ex.: v0.1.0)"
+        required: true
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+  TAG: ${{ github.event.inputs.tag || github.ref_name }}
+
+jobs:
+  build:
+    name: build (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+      - name: Dependências do sistema (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y pkg-config libasound2-dev libx11-dev libxtst-dev libxi-dev
+      - name: Build
+        run: cargo build --release --locked --target ${{ matrix.target }}
+      - name: Empacotar (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $name = "multidesk-$env:TAG-${{ matrix.target }}"
+          New-Item -ItemType Directory -Force $name | Out-Null
+          Copy-Item target/${{ matrix.target }}/release/multidesk.exe $name/
+          Copy-Item README.md, LICENSE, CHANGELOG.md, config/multidesk.example.toml $name/
+          Compress-Archive -Path $name -DestinationPath "$name.zip"
+      - name: Empacotar (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          name="multidesk-${TAG}-${{ matrix.target }}"
+          mkdir -p "$name"
+          cp target/${{ matrix.target }}/release/multidesk "$name/"
+          cp README.md LICENSE CHANGELOG.md config/multidesk.example.toml "$name/"
+          tar czf "$name.tar.gz" "$name"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target }}
+          path: |
+            multidesk-*.zip
+            multidesk-*.tar.gz
+
+  publish:
+    needs: build
+    # Publica mesmo se um dos alvos falhar, com os pacotes que ficaram prontos.
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        run: cd dist && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.TAG }}
+          name: multidesk ${{ env.TAG }}
+          body_path: docs/releases/${{ env.TAG }}.md
+          # Versões 0.x e tags com sufixo (-alpha, -rc...) são pré-lançamentos.
+          prerelease: ${{ startsWith(env.TAG, 'v0.') || contains(env.TAG, '-') }}
+          files: dist/*
+          fail_on_unmatched_files: true

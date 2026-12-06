@@ -1,0 +1,19 @@
+[package]
+name = "multidesk-client"
+description = "Cliente do multidesk: roda no computador secundário, injeta entrada e encaminha áudio."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+multidesk-core.workspace = true
+multidesk-input.workspace = true
+multidesk-audio.workspace = true
+tokio.workspace = true
+anyhow.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,29 @@
+[package]
+name = "multidesk-input"
+description = "Captura e injeção de eventos de mouse/teclado para o multidesk."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[features]
+default = []
+# Habilita supressão de eventos locais no Linux via evdev (requer libevdev e
+# permissão de leitura em /dev/input). Sem ela o servidor Linux apenas observa.
+linux-grab = ["rdev/unstable_grab"]
+
+[dependencies]
+multidesk-core.workspace = true
+rdev.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+# `rdev::grab` (captura com supressão) fica atrás da feature `unstable_grab`.
+# No Windows/macOS ela não puxa dependências extras; no Linux exige evdev e
+# por isso só é ligada pela feature opcional `linux-grab`.
+[target.'cfg(any(target_os = "windows", target_os = "macos"))'.dependencies]
+rdev = { workspace = true, features = ["unstable_grab"] }
+
+[lints]
+workspace = true

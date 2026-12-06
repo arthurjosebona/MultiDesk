@@ -1,0 +1,18 @@
+[package]
+name = "multidesk-audio"
+description = "Captura, reprodução e transporte UDP de áudio em tempo real para o multidesk."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+multidesk-core.workspace = true
+cpal.workspace = true
+rtrb.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

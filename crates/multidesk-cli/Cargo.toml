@@ -1,0 +1,35 @@
+[package]
+name = "multidesk-cli"
+description = "Interface de linha de comando do multidesk."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[[bin]]
+name = "multidesk"
+path = "src/main.rs"
+
+[features]
+default = []
+linux-grab = ["multidesk-input/linux-grab"]
+
+[dependencies]
+multidesk-core.workspace = true
+multidesk-input.workspace = true
+multidesk-audio.workspace = true
+multidesk-daemon.workspace = true
+multidesk-client.workspace = true
+tokio.workspace = true
+clap.workspace = true
+anyhow.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+directories.workspace = true
+
+[lints]
+workspace = true
+
+[target.'cfg(windows)'.build-dependencies]
+embed-manifest = "1.4"

@@ -1,0 +1,11 @@
+/target
+**/*.rs.bk
+*.pdb
+# Configurações locais contêm a chave compartilhada
+multidesk.toml
+!config/multidesk.example.toml
+.env
+.idea/
+.vscode/
+*.swp
+.DS_Store

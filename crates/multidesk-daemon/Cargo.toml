@@ -1,0 +1,20 @@
+[package]
+name = "multidesk-daemon"
+description = "Servidor do multidesk: roda no computador principal e compartilha periféricos e áudio."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+multidesk-core.workspace = true
+multidesk-input.workspace = true
+multidesk-audio.workspace = true
+tokio.workspace = true
+anyhow.workspace = true
+tracing.workspace = true
+parking_lot.workspace = true
+
+[lints]
+workspace = true

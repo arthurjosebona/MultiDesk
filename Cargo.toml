@@ -1,0 +1,72 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/multidesk-core",
+    "crates/multidesk-input",
+    "crates/multidesk-audio",
+    "crates/multidesk-daemon",
+    "crates/multidesk-client",
+    "crates/multidesk-cli",
+]
+default-members = ["crates/multidesk-cli"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.80"
+license = "MIT"
+repository = "https://github.com/arthurjosebona/MultiDesk"
+homepage = "https://github.com/arthurjosebona/MultiDesk"
+authors = ["multidesk contributors"]
+
+[workspace.dependencies]
+# Crates internos
+multidesk-core = { path = "crates/multidesk-core", version = "0.1.0" }
+multidesk-input = { path = "crates/multidesk-input", version = "0.1.0" }
+multidesk-audio = { path = "crates/multidesk-audio", version = "0.1.0" }
+multidesk-daemon = { path = "crates/multidesk-daemon", version = "0.1.0" }
+multidesk-client = { path = "crates/multidesk-client", version = "0.1.0" }
+
+# Runtime assíncrono e rede
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "sync", "time", "signal"] }
+tokio-util = { version = "0.7", features = ["codec"] }
+futures = "0.3"
+bytes = "1"
+
+# Serialização e configuração
+serde = { version = "1", features = ["derive"] }
+postcard = { version = "1", features = ["use-std"] }
+toml = "0.8"
+directories = "5"
+
+# Criptografia
+chacha20poly1305 = "0.10"
+hkdf = "0.12"
+sha2 = "0.10"
+rand = "0.8"
+hex = "0.4"
+zeroize = { version = "1", features = ["derive"] }
+
+# Plataforma
+rdev = "0.5"
+cpal = "0.15"
+rtrb = "0.3"
+
+# Erros, logs e CLI
+thiserror = "2"
+anyhow = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+clap = { version = "4", features = ["derive", "env"] }
+parking_lot = "0.12"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

@@ -1,0 +1,122 @@
+# CLAUDE.md
+
+Guia para o Claude (e para pessoas) trabalharem neste repositório.
+
+## Sobre o projeto
+
+O **multidesk** é um projeto autoral e independente, concebido e arquitetado
+de forma orientada pelo Claude: a escolha da stack, o desenho dos crates, o
+protocolo de rede, o modelo de segurança e o código inicial foram produzidos
+em sessões de desenvolvimento com o Claude Code, com revisão e direção humanas.
+Novas contribuições seguem o mesmo fluxo: o Claude propõe e implementa, os
+testes e a revisão humana validam.
+
+O objetivo é compartilhar **mouse e teclado** de um computador principal com
+computadores vizinhos na rede local e **encaminhar áudio nos dois sentidos**
+(microfone do principal → cliente; som do cliente → fone do principal), para
+que um headset ligado ao desktop sirva, por exemplo, ao Discord rodando no
+notebook.
+
+## Comandos
+
+```powershell
+cargo build                                   # build de desenvolvimento (binário `multidesk`)
+cargo build --release                         # binário otimizado em target/release/
+cargo test --workspace                        # todos os testes
+cargo test -p multidesk-core                  # testes de um crate
+cargo test -p multidesk-core topology         # testes cujo nome contém "topology"
+cargo clippy --workspace --all-targets -- -D warnings
+cargo fmt --all
+cargo run -- devices                          # lista dispositivos de áudio
+cargo run -- -v server                        # servidor com logs de debug
+cargo run -- client --server 192.168.0.10:24800
+```
+
+No Linux, o build precisa de: `pkg-config libasound2-dev libx11-dev libxtst-dev libxi-dev`
+(e `libevdev-dev` para a feature `linux-grab`). No Windows, das MSVC Build Tools.
+
+O CI (`.github/workflows/ci.yml`) roda fmt, clippy com `-D warnings` e os testes
+em Windows e Ubuntu. Deixe os três passando antes de concluir qualquer tarefa.
+
+## Releases
+
+1. Atualize `version` em `[workspace.package]` no `Cargo.toml` e rode `cargo build` (atualiza o `Cargo.lock`).
+2. Registre as mudanças no `CHANGELOG.md` e crie `docs/releases/vX.Y.Z.md` (corpo da release).
+3. Faça commit, crie a tag anotada `vX.Y.Z` e envie: `git push origin main --follow-tags`.
+4. O workflow `.github/workflows/release.yml` compila Windows e Linux, gera
+   `SHA256SUMS.txt` e publica a release. Versões `0.x` e tags com sufixo
+   (`-rc.1`) saem como pré-lançamento.
+
+## Organização do código
+
+```
+crates/
+  multidesk-core/    lógica pura e testável, sem dependência de dispositivo
+    input.rs         InputEvent, KeyCode (lista canônica via with_key_list!), ScreenSize
+    protocol.rs      Handshake (claro) e ControlMessage (cifrado)
+    crypto.rs        PSK, HKDF-SHA256, ChaCha20-Poly1305 (fluxo e datagrama)
+    transport.rs     handshake + canal TCP enquadrado e cifrado
+    topology.rs      FocusRouter: máquina de estados de foco entre telas
+    audio.rs         formato do fio, PCM16, pacote UDP, remix, resampler, jitter buffer
+    config.rs        multidesk.toml, modelos de `init`, DeviceSelector
+  multidesk-input/   captura (rdev::grab/listen) e injeção (rdev::simulate)
+  multidesk-audio/   cpal + rtrb + UDP: AudioLink bidirecional
+  multidesk-daemon/  servidor: listener TCP, sessões, captura → roteador → clientes
+  multidesk-client/  cliente: conexão com reconexão, injeção, áudio
+  multidesk-cli/     binário `multidesk` (clap): init, server, client, devices, keygen
+```
+
+Regra de dependência: `core` não depende de nenhum outro crate interno nem de
+APIs de plataforma. `input` e `audio` dependem só de `core`. `daemon` e `client`
+compõem os anteriores. `cli` só faz parsing de argumentos e chama `run`.
+
+## Invariantes de arquitetura
+
+Mantenha estas regras ao alterar o código:
+
+1. **Callbacks de tempo real** (`cpal`) não alocam, não bloqueiam e não fazem
+   log em caminho feliz. Comunicação só por `rtrb` (SPSC, sem lock).
+2. **Hook de captura** (`rdev::grab`) precisa retornar rápido. Rede e
+   reposicionamento de cursor são despachados para outras threads.
+3. **Ordem de locks no daemon**: nunca segure `router` e `peers` ao mesmo
+   tempo. Colete `RouterAction`s e despache depois de soltar o lock.
+4. **Streams do cpal não são `Send`**: criados e descartados na thread
+   `multidesk-audio-tx`.
+5. **Segurança**: todo tráfego após o handshake é cifrado e autenticado.
+   Nunca registre eventos de teclado em log de nível `info` ou superior
+   (podem conter senhas). Nunca versione arquivos `multidesk.toml` reais.
+6. **Protocolo**: qualquer mudança incompatível em `ControlMessage`, no
+   handshake ou no pacote de áudio exige incrementar `PROTOCOL_VERSION`.
+7. **Teclas presas**: o cliente libera teclas e botões pressionados ao
+   receber `Leave` e ao perder a conexão. Preserve esse comportamento.
+8. `unsafe` é proibido no workspace (`unsafe_code = "forbid"`).
+
+## Convenções
+
+- Rust 2021, MSRV 1.80, `rustfmt.toml` com largura 110.
+- Erros: `thiserror` nas bibliotecas, `anyhow` apenas em `daemon`, `client` e `cli`.
+- Logs com `tracing`; mensagens voltadas ao usuário em português.
+- Comentários e documentação em português; identificadores em inglês.
+- Lógica nova deve nascer testável em `multidesk-core` sempre que possível;
+  crates de plataforma ficam finos.
+- Testes unitários ao lado do código (`#[cfg(test)] mod tests`).
+
+## Fluxos principais
+
+**Entrada:** `rdev::grab` (servidor) → `InputEvent` → `FocusRouter::handle` →
+`Decision` (bloquear ou não localmente) + `RouterAction`s → `ControlMessage`
+cifrada via TCP → cliente → `Injector` → `rdev::simulate`.
+
+**Áudio:** dispositivo → callback cpal → `rtrb` → thread tx (remix + resample
+para 48 kHz estéreo, quadros de 10 ms, PCM16, ChaCha20-Poly1305) → UDP →
+thread rx do par (decifra, `JitterBuffer`, converte ao formato do dispositivo)
+→ `rtrb` → callback cpal de reprodução (com pré-enchimento em `target_latency_ms`).
+
+## Próximos passos sugeridos
+
+- Codec Opus opcional (byte de codec já reservado no pacote).
+- Descoberta automática via mDNS.
+- Compartilhamento de área de transferência.
+- Suporte a múltiplos monitores no servidor (layout por monitor).
+- Backend de entrada para Wayland (libei / portal RemoteDesktop).
+- Mixer para áudio de múltiplos clientes simultâneos.
