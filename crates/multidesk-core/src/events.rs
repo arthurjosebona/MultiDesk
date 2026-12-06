@@ -7,6 +7,7 @@ use std::net::SocketAddr;
 
 use tokio::sync::mpsc::UnboundedSender;
 
+use crate::config::PairedClient;
 use crate::input::ScreenSize;
 
 /// Evento de status de um serviço em execução.
@@ -16,6 +17,20 @@ pub enum ServiceEvent {
     ServerListening {
         addr: SocketAddr,
         screen: ScreenSize,
+    },
+    /// Código de pareamento atual do host (novo a cada pareamento ou após
+    /// tentativas erradas demais).
+    PairingCode {
+        code: String,
+    },
+    /// Um cliente acabou de ser pareado; quem embute o servidor deve gravar
+    /// o registro na configuração.
+    ClientPaired {
+        client: PairedClient,
+    },
+    /// Tentativa de pareamento com código errado.
+    PairingFailed {
+        name: String,
     },
     /// Cliente autenticado. `placed` indica se ele tem uma borda no layout.
     PeerConnected {
@@ -39,6 +54,12 @@ pub enum ServiceEvent {
     /// Cliente tentando conectar.
     ClientConnecting {
         server: String,
+    },
+    /// O host não reconhece este cliente: é preciso parear de novo.
+    ClientNotPaired,
+    /// Host encontrado neste endereço (útil para lembrar o último IP).
+    HostFound {
+        address: String,
     },
     /// Cliente conectado ao servidor.
     ClientConnected {

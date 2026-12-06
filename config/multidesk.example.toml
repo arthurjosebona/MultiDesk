@@ -1,24 +1,32 @@
 # Exemplo de configuração do multidesk.
-# Gere a sua com: multidesk init --role server   (ou --role client)
+# Normalmente você não precisa editar este arquivo: a interface gráfica e os
+# comandos `multidesk server` / `multidesk pair` o criam e o mantêm.
 # Local padrão: veja `multidesk config-path`.
 
-# Nome deste computador. No servidor, os nomes dos clientes devem bater com
-# os nomes declarados em [[server.neighbors]].
+# Nome deste computador (aparece na busca de hosts e na aba Monitores).
 name = "desktop"
-
-# Chave compartilhada de 256 bits (64 caracteres hex). Deve ser IDÊNTICA em
-# todos os computadores. Gere com `multidesk keygen`. Nunca publique a sua.
-secret = "0000000000000000000000000000000000000000000000000000000000000000"
+# Identificador gerado automaticamente. Não copie para outro computador.
+id = "0123456789abcdef0123456789abcdef"
 
 # ---------------------------------------------------------------------------
 # Usado por `multidesk server` (computador principal)
 # ---------------------------------------------------------------------------
 [server]
+# Porta preferida; se estiver ocupada, o host usa a próxima livre e a anuncia
+# pela busca automática. Só mude se souber o que está fazendo.
 listen = "0.0.0.0:24800"
+autostart = false        # iniciar o host ao abrir a interface
 
 [[server.neighbors]]
 name = "notebook"
-edge = "right"          # left | right | top | bottom
+edge = "right"           # left | right | top | bottom
+
+# Clientes pareados com o código de 6 dígitos. Gravados automaticamente;
+# apague um bloco para "esquecer" o cliente.
+# [[server.paired]]
+# id = "..."
+# name = "notebook"
+# key = "..."
 
 # Sobrescreve a resolução detectada (útil com múltiplos monitores).
 # [server.screen]
@@ -29,15 +37,30 @@ edge = "right"          # left | right | top | bottom
 # Usado por `multidesk client` (computador secundário)
 # ---------------------------------------------------------------------------
 [client]
-server = "192.168.0.10:24800"
 reconnect_secs = 3
+autostart = true         # conectar ao host pareado ao abrir a interface
+# Endereço fixo do host. Deixe comentado para encontrá-lo sozinho na rede.
+# server = "192.168.0.10"
+
+# Host pareado, gravado por `multidesk pair` ou pela interface.
+# [client.host]
+# id = "..."
+# name = "desktop"
+# key = "..."
+
+# ---------------------------------------------------------------------------
+# Rede (avançado)
+# ---------------------------------------------------------------------------
+[network]
+discovery = true         # encontrar hosts na rede local automaticamente
+discovery_port = 24802   # UDP; igual em todos os computadores
 
 # ---------------------------------------------------------------------------
 # Áudio (ambos os papéis)
 # ---------------------------------------------------------------------------
 [audio]
 enabled = true
-port = 24801            # servidor: porta fixa; cliente: 0 = automática
+port = 0                 # UDP; 0 = automática
 # "default" | "loopback" | "loopback:<saída>" | parte do nome do dispositivo
 capture = "default"
 playback = "default"

@@ -1,8 +1,9 @@
 //! Tela do host (computador principal).
 
 use egui::{RichText, Ui};
+use multidesk_core::pairing::display_code;
 
-use crate::app::{host_port, MultideskApp, Tab};
+use crate::app::{MultideskApp, Tab};
 use crate::theme;
 use crate::views::common::{audio_settings, Role};
 
@@ -17,44 +18,26 @@ impl MultideskApp {
             ui.add_space(6.0);
 
             ui.columns(2, |cols| {
-                theme::section(&mut cols[0], "Identidade e rede", |ui| {
-                    self.name_field(ui, "Os clientes veem este nome ao se conectar.");
-                    ui.horizontal(|ui| {
-                        ui.label("Porta TCP");
-                        let mut port = self.config.server.listen.port();
-                        if ui.add(egui::DragValue::new(&mut port).range(1..=65535)).changed() {
-                            self.config.server.listen.set_port(port);
-                        }
-                    });
-                });
-                cols[0].add_space(6.0);
-                theme::section(&mut cols[0], "Chave compartilhada", |ui| {
-                    self.secret_editor(ui, Role::Host);
-                });
-
+                self.paired_clients_card(&mut cols[0]);
                 theme::section(&mut cols[1], "Áudio", |ui| {
                     audio_settings(ui, &mut self.config.audio, &mut self.devices, Role::Host);
                 });
             });
-            ui.add_space(6.0);
-            self.connected_clients_card(ui);
         });
     }
 
     fn host_status_card(&mut self, ui: &mut Ui) {
         let running = self.controller.server_running();
         let client_running = self.controller.client_running();
-        theme::section(ui, "Servidor", |ui| {
+        theme::section(ui, "Host", |ui| {
             ui.horizontal(|ui| {
                 if running {
                     if theme::danger_button(ui, "⏹  Parar host").clicked() {
                         self.controller.stop_server();
-                        self.notify("Servidor parado.", theme::MUTED);
+                        self.notify("Host parado.", theme::MUTED);
                     }
                     match self.controller.server_status.listening {
-                        Some(addr) => {
-                            theme::pill(ui, &format!("Escutando na porta {}", addr.port()), theme::OK)
-                        }
+                        Some(_) => theme::pill(ui, "Ativo — visível na rede", theme::OK),
                         None => theme::pill(ui, "Iniciando…", theme::WARN),
                     }
                     if let Some(peer) = &self.controller.server_status.focus {
@@ -65,7 +48,7 @@ impl MultideskApp {
                         .add_enabled_ui(!client_running, |ui| theme::primary_button(ui, "▶  Iniciar host"))
                         .inner;
                     if client_running {
-                        resp.on_disabled_hover_text("Pare o cliente antes de iniciar o host.");
+                        resp.on_disabled_hover_text("Desconecte o cliente antes de iniciar o host.");
                     } else if resp.clicked() {
                         self.start_server();
                     }
@@ -77,70 +60,126 @@ impl MultideskApp {
                 ui.label(RichText::new(format!("⚠ {err}")).color(theme::ERROR));
             }
 
-            ui.add_space(4.0);
-            ui.label("Nos clientes, conecte em um destes endereços:");
-            let port = self.listen_port();
-            let all = self.ips.get().to_vec();
-            let ips: Vec<String> = crate::net::primary(&all).iter().map(|i| i.ip.to_string()).collect();
-            ui.horizontal_wrapped(|ui| {
-                if ips.is_empty() {
-                    ui.label(RichText::new("nenhuma rede encontrada").color(theme::WARN));
-                }
-                for ip in ips {
-                    let addr = host_port(&ip, port);
-                    if ui
-                        .button(RichText::new(format!("📋 {addr}")).monospace())
-                        .on_hover_text("Copiar endereço")
-                        .clicked()
-                    {
-                        ui.ctx().copy_text(addr.clone());
-                        self.notify(format!("{addr} copiado."), theme::ACCENT);
+            ui.add_space(6.0);
+            let code = self.controller.server_status.pairing_code.clone();
+            match (code, running) {
+                (Some(code), true) => {
+                    ui.horizontal(|ui| {
+                        ui.vertical(|ui| {
+                            ui.label(RichText::new("Código de pareamento").color(theme::MUTED));
+                            ui.label(
+                                RichText::new(display_code(&code))
+                                    .monospace()
+                                    .size(40.0)
+                                    .strong()
+                                    .color(theme::ACCENT),
+                            );
+                        });
+                        ui.add_space(20.0);
+                        ui.vertical(|ui| {
+                            ui.add_space(8.0);
+                            ui.label(format!(
+                                "No outro computador, abra o multidesk → Cliente,\n\
+                                 escolha \"{}\" e digite este código.",
+                                self.config.name
+                            ));
+                            theme::hint(
+                                ui,
+                                "Só é preciso parear uma vez. O código muda a cada pareamento \
+                                 e após 3 tentativas erradas.",
+                            );
+                        });
+                    });
+                    if let Some(name) = &self.controller.server_status.last_pairing_failure {
+                        ui.label(
+                            RichText::new(format!("⚠ \"{name}\" digitou um código errado."))
+                                .color(theme::WARN),
+                        );
                     }
                 }
-            });
-            theme::hint(
-                ui,
-                "Libere as portas TCP e UDP no firewall se os clientes não conseguirem conectar.",
-            );
+                (None, true) => theme::hint(ui, "Preparando o código de pareamento…"),
+                _ => theme::hint(
+                    ui,
+                    "Inicie o host para que os outros computadores o encontrem na rede e possam parear.",
+                ),
+            }
         });
     }
 
-    fn connected_clients_card(&mut self, ui: &mut Ui) {
+    fn paired_clients_card(&mut self, ui: &mut Ui) {
         let status = self.controller.server_status.clone();
+        let running = self.controller.server_running();
         let mut go_to_layout = false;
-        theme::section(ui, "Clientes conectados", |ui| {
-            if !self.controller.server_running() {
-                theme::hint(ui, "Inicie o host para aceitar clientes.");
+        let mut forget: Option<String> = None;
+        theme::section(ui, "Computadores pareados", |ui| {
+            if self.config.server.paired.is_empty() {
+                theme::hint(
+                    ui,
+                    "Nenhum computador pareado ainda. Inicie o host e digite o código no outro computador.",
+                );
                 return;
             }
-            if status.peers.is_empty() {
-                theme::hint(ui, "Nenhum cliente conectado ainda.");
-                return;
-            }
-            egui::Grid::new("peers").striped(true).num_columns(6).spacing([18.0, 6.0]).show(ui, |ui| {
-                for h in ["Nome", "Endereço", "Resolução", "Posição", "Áudio", "Foco"] {
-                    ui.label(RichText::new(h).strong().color(theme::MUTED));
-                }
-                ui.end_row();
-                for (name, peer) in &status.peers {
-                    ui.label(RichText::new(name).strong());
-                    ui.monospace(peer.addr.to_string());
-                    ui.label(format!("{}×{}", peer.screen.width, peer.screen.height));
-                    match self.config.server.neighbors.iter().find(|n| &n.name == name) {
-                        Some(n) => ui.label(crate::views::layout::edge_label(n.edge)),
+            let paired = self.config.server.paired.clone();
+            egui::Grid::new("paired").striped(true).num_columns(4).spacing([14.0, 8.0]).show(ui, |ui| {
+                for p in &paired {
+                    let peer = status.peers.get(&p.name);
+                    let color = if peer.is_some() { theme::OK } else { theme::MUTED };
+                    theme::status_line(ui, &p.name, color, peer.is_some());
+
+                    let state = match (peer, running) {
+                        (Some(info), _) => {
+                            let mut text =
+                                format!("conectado · {}×{}", info.screen.width, info.screen.height);
+                            if info.audio {
+                                text.push_str(" · 🔊");
+                            }
+                            if status.focus.as_deref() == Some(p.name.as_str()) {
+                                text.push_str(" · 🖱");
+                            }
+                            text
+                        }
+                        (None, true) => "aguardando conexão".to_string(),
+                        (None, false) => "—".to_string(),
+                    };
+                    let resp = ui.label(state);
+                    if let Some(info) = peer {
+                        resp.on_hover_text(format!("Endereço: {}", info.addr.ip()));
+                    }
+
+                    match self.config.server.neighbors.iter().find(|n| n.name == p.name) {
+                        Some(n) => {
+                            ui.label(crate::views::layout::edge_label(n.edge));
+                        }
                         None => {
-                            if ui.link(RichText::new("não posicionado").color(theme::WARN)).clicked() {
+                            if ui.link(RichText::new("posicionar").color(theme::WARN)).clicked() {
                                 go_to_layout = true;
                             }
-                            ui.label("")
                         }
-                    };
-                    ui.label(if peer.audio { "🔊 ativo" } else { "—" });
-                    ui.label(if status.focus.as_deref() == Some(name) { "🖱 sim" } else { "—" });
+                    }
+
+                    if self.confirm_forget.as_deref() == Some(p.id.as_str()) {
+                        ui.horizontal(|ui| {
+                            if ui.button(RichText::new("Esquecer").color(theme::ERROR)).clicked() {
+                                forget = Some(p.id.clone());
+                            }
+                            if ui.button("Cancelar").clicked() {
+                                self.confirm_forget = None;
+                            }
+                        });
+                    } else if ui.button("🗑").on_hover_text("Esquecer este computador").clicked() {
+                        self.confirm_forget = Some(p.id.clone());
+                    }
                     ui.end_row();
                 }
             });
+            theme::hint(ui, "Um computador esquecido precisa parear de novo com o código para conectar.");
         });
+        if let Some(id) = forget {
+            self.confirm_forget = None;
+            self.persist(|c| c.server.paired.retain(|p| p.id != id));
+            self.controller.update_paired(self.config.server.paired.clone());
+            self.notify("Computador esquecido.", theme::MUTED);
+        }
         if go_to_layout {
             self.tab = Tab::Layout;
         }

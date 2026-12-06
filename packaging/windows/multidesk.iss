@@ -47,7 +47,7 @@ Name: "en"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
 Name: "addtopath"; Description: "Adicionar o multidesk ao PATH do sistema"
-Name: "firewall"; Description: "Liberar o multidesk no Firewall do Windows (portas 24800/24801)"
+Name: "firewall"; Description: "Liberar o multidesk no Firewall do Windows (necessário para parear e conectar)"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [Files]

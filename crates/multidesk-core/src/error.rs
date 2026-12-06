@@ -23,6 +23,18 @@ pub enum Error {
 
     #[error("conexão encerrada pelo par remoto")]
     ConnectionClosed,
+
+    #[error("{}", rejection_text(*.0))]
+    Rejected(crate::protocol::RejectReason),
+}
+
+fn rejection_text(reason: crate::protocol::RejectReason) -> &'static str {
+    use crate::protocol::RejectReason;
+    match reason {
+        RejectReason::NotPaired => "este computador não está pareado com o host; pareie novamente",
+        RejectReason::PairingUnavailable => "o host não está aceitando pareamentos agora",
+        RejectReason::VersionMismatch => "versão de protocolo incompatível com o host",
+    }
 }
 
 /// Atalho de `Result` com o [`Error`] do núcleo.

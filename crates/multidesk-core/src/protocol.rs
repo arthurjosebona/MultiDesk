@@ -3,10 +3,17 @@
 //! O fluxo de uma sessão é:
 //!
 //! 1. `Handshake::ClientHello` / `Handshake::ServerHello` em texto claro, com
-//!    versão de protocolo e nonces aleatórios.
-//! 2. Ambos derivam chaves de sessão a partir da chave compartilhada.
+//!    versão de protocolo, nonces, identificadores e nomes dos dispositivos.
+//!    - Conexão normal: o host procura a chave de pareamento do cliente pelo
+//!      `device_id`; se não houver, responde `Handshake::Reject`.
+//!    - Pareamento: as duas mensagens carregam a troca PAKE derivada do
+//!      código de 6 dígitos (ver [`crate::pairing`]).
+//! 2. Ambos derivam chaves de sessão a partir da chave de pareamento (ou da
+//!    chave do PAKE) e dos nonces.
 //! 3. A partir daqui todo quadro é cifrado e carrega um [`ControlMessage`].
-//!    O cliente envia `Hello`, o servidor responde `Welcome`.
+//!    - Conexão normal: o cliente envia `Hello`, o servidor responde `Welcome`.
+//!    - Pareamento: o cliente envia `PairConfirm`, o servidor responde
+//!      `Paired` com a chave de longo prazo e encerra a conexão.
 
 use serde::{Deserialize, Serialize};
 
@@ -15,11 +22,48 @@ use crate::input::{InputEvent, ScreenSize};
 /// Tamanho dos nonces de handshake.
 pub const NONCE_LEN: usize = 32;
 
+/// O que o cliente quer nesta conexão.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum HelloMode {
+    /// Conectar usando a chave obtida em um pareamento anterior.
+    Connect,
+    /// Parear: mensagem PAKE derivada do código digitado.
+    Pair { pake: Vec<u8> },
+}
+
+/// Motivo de recusa no handshake.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RejectReason {
+    /// O host não conhece este dispositivo (nunca pareado ou esquecido).
+    NotPaired,
+    /// O host não está aceitando pareamentos agora.
+    PairingUnavailable,
+    /// Versões de protocolo diferentes.
+    VersionMismatch,
+}
+
 /// Mensagens de handshake (não cifradas).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Handshake {
-    ClientHello { version: u16, nonce: [u8; NONCE_LEN] },
-    ServerHello { version: u16, nonce: [u8; NONCE_LEN] },
+    ClientHello {
+        version: u16,
+        nonce: [u8; NONCE_LEN],
+        device_id: String,
+        name: String,
+        mode: HelloMode,
+    },
+    ServerHello {
+        version: u16,
+        nonce: [u8; NONCE_LEN],
+        device_id: String,
+        name: String,
+        /// Resposta PAKE (somente no pareamento).
+        pake: Option<Vec<u8>>,
+    },
+    Reject {
+        version: u16,
+        reason: RejectReason,
+    },
 }
 
 /// Mensagens do canal de controle após o handshake (sempre cifradas).
@@ -53,6 +97,13 @@ pub enum ControlMessage {
     /// Encerramento ordenado.
     Bye {
         reason: String,
+    },
+    /// Cliente → servidor (pareamento): prova de que o código estava certo
+    /// (só é possível cifrar esta mensagem com a chave correta do PAKE).
+    PairConfirm,
+    /// Servidor → cliente (pareamento): chave de longo prazo em hexadecimal.
+    Paired {
+        key: String,
     },
 }
 

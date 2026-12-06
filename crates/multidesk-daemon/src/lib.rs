@@ -4,9 +4,13 @@
 //! mouse e headset físicos — e:
 //!
 //! 1. captura globalmente mouse e teclado;
-//! 2. aceita conexões TCP cifradas dos clientes;
+//! 2. aceita conexões TCP cifradas dos clientes pareados e pareia novos
+//!    clientes com o código de 6 dígitos exibido ao usuário;
 //! 3. encaminha a entrada ao cliente quando o cursor cruza a borda da tela;
-//! 4. troca áudio com o cliente via [`multidesk_audio::AudioLink`].
+//! 4. troca áudio com o cliente via [`multidesk_audio::AudioLink`];
+//! 5. responde à descoberta automática na rede local (UDP), anunciando a
+//!    porta TCP em uso — que é escolhida automaticamente se a preferida
+//!    estiver ocupada.
 //!
 //! O servidor pode ser iniciado e parado várias vezes no mesmo processo (a
 //! GUI faz isso): a captura global é criada uma única vez e direcionada à
@@ -20,12 +24,15 @@ use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context, Result};
 use multidesk_audio::{AudioLink, AudioLinkConfig};
-use multidesk_core::config::{Config, Neighbor};
+use multidesk_core::config::{Config, Neighbor, PairedClient};
 use multidesk_core::crypto::{AudioKeys, SharedKey};
+use multidesk_core::discovery::{DiscoveryMessage, HostInfo, MAX_DATAGRAM};
 use multidesk_core::events::{EventSink, ServiceEvent};
-use multidesk_core::protocol::ControlMessage;
+use multidesk_core::pairing::{display_code, new_device_id, PairingCode};
+use multidesk_core::protocol::{ControlMessage, RejectReason};
 use multidesk_core::topology::{Decision, FocusRouter, RouterAction};
-use multidesk_core::transport::server_handshake;
+use multidesk_core::transport::{server_handshake, Admission, Identity, SecureReceiver, SecureSender};
+use multidesk_core::PROTOCOL_VERSION;
 use multidesk_input::capture::{can_suppress, spawn_capture};
 use multidesk_input::inject::Injector;
 use parking_lot::Mutex;
@@ -35,6 +42,10 @@ use tokio::sync::{mpsc, watch};
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
 const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(2);
 const PEER_TIMEOUT: Duration = Duration::from_secs(10);
+/// Tempo para o cliente confirmar o código após a troca PAKE.
+const PAIR_TIMEOUT: Duration = Duration::from_secs(15);
+/// Portas consecutivas tentadas quando a preferida está ocupada.
+const PORT_ATTEMPTS: u16 = 10;
 
 type PeerMap = HashMap<Arc<str>, mpsc::UnboundedSender<ControlMessage>>;
 
@@ -45,6 +56,8 @@ pub struct ServerOptions {
     pub events: EventSink,
     /// Atualizações de layout aplicadas sem reiniciar o servidor.
     pub layout: Option<watch::Receiver<Vec<Neighbor>>>,
+    /// Atualizações da lista de clientes pareados (ex.: "esquecer").
+    pub paired: Option<watch::Receiver<Vec<PairedClient>>>,
 }
 
 /// Estado compartilhado entre a thread de captura e as sessões.
@@ -52,8 +65,9 @@ pub struct ServerOptions {
 /// Ordem de locks: nunca segure `router` e `peers` ao mesmo tempo. As ações
 /// do roteador são coletadas e despachadas depois de liberar o lock.
 struct Shared {
-    name: String,
-    psk: SharedKey,
+    identity: Identity,
+    paired: Mutex<Vec<PairedClient>>,
+    pairing: Mutex<PairingCode>,
     router: Mutex<FocusRouter>,
     peers: Mutex<PeerMap>,
     warp: std_mpsc::Sender<(f64, f64)>,
@@ -69,6 +83,25 @@ struct AudioContext {
 }
 
 impl Shared {
+    /// Decide como tratar um pedido de conexão (chamado no handshake).
+    fn admit(&self, pairing: bool, device_id: &str) -> Admission {
+        if pairing {
+            return Admission::Pair(self.pairing.lock().code().to_string());
+        }
+        self.paired
+            .lock()
+            .iter()
+            .find(|p| p.id == device_id)
+            .and_then(|p| SharedKey::from_hex(&p.key).ok())
+            .map_or(Admission::Reject(RejectReason::NotPaired), Admission::Key)
+    }
+
+    fn announce_code(&self) {
+        let code = self.pairing.lock().code().to_string();
+        tracing::info!("código de pareamento: {}", display_code(&code));
+        self.events.emit(ServiceEvent::PairingCode { code });
+    }
+
     fn dispatch(&self, actions: impl IntoIterator<Item = RouterAction>) {
         for action in actions {
             match action {
@@ -103,7 +136,7 @@ pub async fn run(config: Config) -> Result<()> {
 
 /// Como [`run`], com eventos de status e layout dinâmico.
 pub async fn run_with(config: Config, options: ServerOptions) -> Result<()> {
-    let psk = config.shared_key()?;
+    let device_id = if config.id.is_empty() { new_device_id() } else { config.id.clone() };
     let screen = match config.server.screen {
         Some(s) => s,
         None => multidesk_input::screen_size().context("detectando resolução da tela")?,
@@ -136,14 +169,13 @@ pub async fn run_with(config: Config, options: ServerOptions) -> Result<()> {
         None
     };
 
-    let listener = TcpListener::bind(config.server.listen)
-        .await
-        .with_context(|| format!("escutando em {}", config.server.listen))?;
+    let listener = bind_listener(config.server.listen).await?;
     let local_addr = listener.local_addr()?;
 
     let ctx = Arc::new(Shared {
-        name: config.name.clone(),
-        psk,
+        identity: Identity { device_id, name: config.name.clone() },
+        paired: Mutex::new(config.server.paired.clone()),
+        pairing: Mutex::new(PairingCode::new()),
         router: Mutex::new(router),
         peers: Mutex::new(HashMap::new()),
         warp: spawn_warp_thread()?,
@@ -161,6 +193,18 @@ pub async fn run_with(config: Config, options: ServerOptions) -> Result<()> {
     if let Some(layout) = options.layout {
         tokio::spawn(apply_layout_updates(layout, ctx.clone()));
     }
+    if let Some(paired) = options.paired {
+        tokio::spawn(apply_paired_updates(paired, ctx.clone()));
+    }
+    if config.network.discovery {
+        let info = HostInfo {
+            version: PROTOCOL_VERSION,
+            device_id: ctx.identity.device_id.clone(),
+            name: config.name.clone(),
+            port: local_addr.port(),
+        };
+        tokio::spawn(discovery_responder(config.network.discovery_port, info));
+    }
 
     tracing::info!(
         name = %config.name,
@@ -171,6 +215,7 @@ pub async fn run_with(config: Config, options: ServerOptions) -> Result<()> {
         "servidor multidesk pronto"
     );
     options.events.emit(ServiceEvent::ServerListening { addr: local_addr, screen });
+    ctx.announce_code();
 
     loop {
         tokio::select! {
@@ -196,6 +241,66 @@ async fn apply_layout_updates(mut layout: watch::Receiver<Vec<Neighbor>>, ctx: A
         let neighbors = layout.borrow_and_update().clone();
         ctx.router.lock().set_neighbors(neighbors.iter().map(|n| (n.edge, n.name.as_str())));
         tracing::info!(vizinhos = neighbors.len(), "layout de telas atualizado");
+    }
+}
+
+async fn apply_paired_updates(mut paired: watch::Receiver<Vec<PairedClient>>, ctx: Arc<Shared>) {
+    while paired.changed().await.is_ok() {
+        let list = paired.borrow_and_update().clone();
+        tracing::info!(clientes = list.len(), "lista de clientes pareados atualizada");
+        *ctx.paired.lock() = list;
+    }
+}
+
+/// Escuta na porta preferida; se estiver ocupada, tenta as seguintes e, por
+/// fim, deixa o sistema escolher. A porta real é anunciada pela descoberta.
+async fn bind_listener(preferred: SocketAddr) -> Result<TcpListener> {
+    if preferred.port() != 0 {
+        for offset in 0..PORT_ATTEMPTS {
+            let Some(port) = preferred.port().checked_add(offset) else { break };
+            let addr = SocketAddr::new(preferred.ip(), port);
+            match TcpListener::bind(addr).await {
+                Ok(l) => {
+                    if offset > 0 {
+                        tracing::info!(preferida = preferred.port(), usada = port, "porta preferida ocupada");
+                    }
+                    return Ok(l);
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => continue,
+                Err(e) => return Err(e).with_context(|| format!("escutando em {addr}")),
+            }
+        }
+    }
+    let any = SocketAddr::new(preferred.ip(), 0);
+    TcpListener::bind(any).await.with_context(|| format!("escutando em {any}"))
+}
+
+/// Responde a sondas de descoberta com o anúncio deste host.
+async fn discovery_responder(port: u16, info: HostInfo) {
+    let socket = match tokio::net::UdpSocket::bind(("0.0.0.0", port)).await {
+        Ok(s) => s,
+        Err(e) => {
+            tracing::warn!(%e, port, "descoberta automática indisponível; clientes precisarão do IP");
+            return;
+        }
+    };
+    let announce = DiscoveryMessage::Announce(info).encode();
+    let mut buf = [0u8; MAX_DATAGRAM];
+    tracing::debug!(port, "respondendo à descoberta na rede local");
+    loop {
+        let (len, from) = match socket.recv_from(&mut buf).await {
+            Ok(r) => r,
+            Err(e) => {
+                // No Windows, um ICMP "porta inalcançável" de um envio anterior
+                // aparece como erro no próximo recv; basta continuar.
+                tracing::trace!(%e, "erro ao receber sonda de descoberta");
+                continue;
+            }
+        };
+        if matches!(DiscoveryMessage::decode(&buf[..len]), Some(DiscoveryMessage::Probe { .. })) {
+            tracing::trace!(%from, "sonda de descoberta");
+            let _ = socket.send_to(&announce, from).await;
+        }
     }
 }
 
@@ -275,17 +380,29 @@ impl Drop for Registration {
 
 async fn handle_connection(stream: TcpStream, addr: SocketAddr, ctx: Arc<Shared>) -> Result<()> {
     stream.set_nodelay(true)?;
-    let channel = tokio::time::timeout(HANDSHAKE_TIMEOUT, server_handshake(stream, &ctx.psk))
+    let handshake =
+        server_handshake(stream, &ctx.identity, |req| ctx.admit(req.pairing, &req.peer.device_id));
+    let session = tokio::time::timeout(HANDSHAKE_TIMEOUT, handshake)
         .await
-        .context("tempo esgotado no handshake")??;
-    let mut sender = channel.sender;
-    let mut receiver = channel.receiver;
-    let audio_keys = channel.audio_keys;
+        .context("tempo esgotado no handshake")?
+        .map_err(|e| {
+            if matches!(e, multidesk_core::Error::Rejected(RejectReason::NotPaired)) {
+                tracing::info!(%addr, "conexão de dispositivo não pareado recusada");
+            }
+            e
+        })?;
+    if session.pairing {
+        let channel = session.channel;
+        return handle_pairing(channel.sender, channel.receiver, session.peer, addr, &ctx).await;
+    }
+    let mut sender = session.channel.sender;
+    let mut receiver = session.channel.receiver;
+    let audio_keys = session.channel.audio_keys;
 
     let hello = tokio::time::timeout(HANDSHAKE_TIMEOUT, receiver.recv())
         .await
         .context("tempo esgotado aguardando Hello")?
-        .context("chave compartilhada incorreta ou Hello inválido")?;
+        .context("chave de pareamento incorreta ou Hello inválido")?;
     let ControlMessage::Hello { name, screen, audio_port } = hello else {
         bail!("primeira mensagem deveria ser Hello");
     };
@@ -310,7 +427,7 @@ async fn handle_connection(stream: TcpStream, addr: SocketAddr, ctx: Arc<Shared>
     let result: Result<()> = async {
         let server_audio_port = ctx.audio.as_ref().map_or(0, |a| a.port);
         sender
-            .send(&ControlMessage::Welcome { name: ctx.name.clone(), audio_port: server_audio_port })
+            .send(&ControlMessage::Welcome { name: ctx.identity.name.clone(), audio_port: server_audio_port })
             .await?;
 
         let _audio = start_audio(&ctx, &name, addr, audio_port, audio_keys).await;
@@ -364,6 +481,50 @@ async fn handle_connection(stream: TcpStream, addr: SocketAddr, ctx: Arc<Shared>
     tracing::info!(peer = %name, "cliente desconectado");
     ctx.events.emit(ServiceEvent::PeerDisconnected { name: name.to_string() });
     result
+}
+
+/// Conclui um pareamento: o cliente prova que digitou o código certo (sua
+/// primeira mensagem só abre com a chave correta do PAKE) e recebe a chave
+/// de longo prazo.
+async fn handle_pairing<W, R>(
+    mut sender: SecureSender<W>,
+    mut receiver: SecureReceiver<R>,
+    peer: Identity,
+    addr: SocketAddr,
+    ctx: &Arc<Shared>,
+) -> Result<()>
+where
+    W: tokio::io::AsyncWrite + Unpin,
+    R: tokio::io::AsyncRead + Unpin,
+{
+    let confirmed = matches!(
+        tokio::time::timeout(PAIR_TIMEOUT, receiver.recv()).await,
+        Ok(Ok(ControlMessage::PairConfirm))
+    );
+    if !confirmed {
+        let rotated = ctx.pairing.lock().record_failure();
+        tracing::warn!(%addr, peer = %peer.name, "pareamento recusado: código incorreto");
+        ctx.events.emit(ServiceEvent::PairingFailed { name: peer.name.clone() });
+        if rotated {
+            tracing::warn!("muitas tentativas erradas; código de pareamento trocado");
+            ctx.announce_code();
+        }
+        bail!("código de pareamento incorreto");
+    }
+
+    let key = SharedKey::generate();
+    sender.send(&ControlMessage::Paired { key: key.to_hex() }).await?;
+    let client = PairedClient { id: peer.device_id.clone(), name: peer.name.clone(), key: key.to_hex() };
+    {
+        let mut paired = ctx.paired.lock();
+        paired.retain(|p| p.id != client.id);
+        paired.push(client.clone());
+    }
+    tracing::info!(%addr, peer = %peer.name, "cliente pareado");
+    ctx.events.emit(ServiceEvent::ClientPaired { client });
+    ctx.pairing.lock().rotate();
+    ctx.announce_code();
+    Ok(())
 }
 
 /// Encerra um enlace de áudio sem bloquear o runtime assíncrono.

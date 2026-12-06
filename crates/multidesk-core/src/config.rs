@@ -1,7 +1,10 @@
 //! Arquivo de configuração (`multidesk.toml`).
 //!
-//! Cada computador tem o seu próprio arquivo. A única informação que precisa
-//! ser idêntica entre eles é `secret`, a chave pré-compartilhada.
+//! Cada computador tem o seu próprio arquivo. Não há segredo a copiar entre
+//! eles: o pareamento por código de 6 dígitos grava, nos dois lados, uma
+//! chave aleatória por dispositivo (`[[server.paired]]` no host e
+//! `[client.host]` no cliente). Portas e descoberta ficam em valores
+//! automáticos e só precisam ser mexidas em casos avançados.
 
 use std::collections::HashSet;
 use std::net::SocketAddr;
@@ -12,8 +15,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::crypto::SharedKey;
 use crate::input::ScreenSize;
+use crate::pairing::{new_device_id, DEVICE_ID_LEN};
 use crate::topology::Edge;
-use crate::{Error, Result, DEFAULT_AUDIO_PORT, DEFAULT_CONTROL_PORT};
+use crate::{Error, Result, DEFAULT_AUDIO_PORT, DEFAULT_CONTROL_PORT, DEFAULT_DISCOVERY_PORT};
 
 /// Nome do arquivo de configuração.
 pub const CONFIG_FILE: &str = "multidesk.toml";
@@ -26,20 +30,29 @@ pub const PORTABLE_MARKER: &str = "portable.txt";
 pub struct Config {
     /// Nome deste computador, usado para identificação e no layout de telas.
     pub name: String,
-    /// Chave pré-compartilhada em hexadecimal (64 caracteres).
-    pub secret: String,
+    /// Identificador único deste computador (gerado automaticamente).
+    #[serde(default)]
+    pub id: String,
     #[serde(default)]
     pub server: ServerConfig,
     #[serde(default)]
     pub client: ClientConfig,
     #[serde(default)]
     pub audio: AudioConfig,
+    #[serde(default)]
+    pub network: NetworkConfig,
+    /// Chave compartilhada manual da v0.2, substituída pelo pareamento.
+    /// Aceita na leitura para não quebrar arquivos antigos; nunca gravada.
+    #[serde(default, rename = "secret", skip_serializing)]
+    pub legacy_secret: Option<String>,
 }
 
-/// Parâmetros usados quando este computador roda `multidesk server`.
+/// Parâmetros do modo host (computador principal).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ServerConfig {
+    /// Endereço TCP preferido. Se a porta estiver ocupada, o host usa a
+    /// próxima livre e a anuncia pela descoberta.
     #[serde(default = "default_listen")]
     pub listen: SocketAddr,
     /// Telas vizinhas: qual cliente fica em qual borda desta tela.
@@ -48,11 +61,23 @@ pub struct ServerConfig {
     /// Sobrescreve a resolução detectada (útil com múltiplos monitores).
     #[serde(default)]
     pub screen: Option<ScreenSize>,
+    /// Iniciar o host ao abrir a interface.
+    #[serde(default)]
+    pub autostart: bool,
+    /// Clientes pareados.
+    #[serde(default)]
+    pub paired: Vec<PairedClient>,
 }
 
 impl Default for ServerConfig {
     fn default() -> Self {
-        Self { listen: default_listen(), neighbors: Vec::new(), screen: None }
+        Self {
+            listen: default_listen(),
+            neighbors: Vec::new(),
+            screen: None,
+            autostart: false,
+            paired: Vec::new(),
+        }
     }
 }
 
@@ -64,21 +89,68 @@ pub struct Neighbor {
     pub edge: Edge,
 }
 
-/// Parâmetros usados quando este computador roda `multidesk client`.
+/// Cliente pareado com este host.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PairedClient {
+    pub id: String,
+    pub name: String,
+    /// Chave de pareamento em hexadecimal.
+    pub key: String,
+}
+
+/// Host com o qual este cliente está pareado.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PairedHost {
+    pub id: String,
+    pub name: String,
+    /// Chave de pareamento em hexadecimal.
+    pub key: String,
+    /// Último endereço `ip:porta` em que o host foi encontrado.
+    #[serde(default)]
+    pub address: Option<String>,
+}
+
+/// Parâmetros do modo cliente (computador controlado).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ClientConfig {
-    /// Endereço `host:porta` do servidor.
+    /// Endereço fixo do host (`ip` ou `ip:porta`). Normalmente vazio: o host
+    /// é encontrado pela descoberta automática.
     #[serde(default)]
     pub server: Option<String>,
     /// Intervalo entre tentativas de reconexão, em segundos.
     #[serde(default = "default_reconnect")]
     pub reconnect_secs: u64,
+    /// Conectar ao host pareado ao abrir a interface.
+    #[serde(default = "default_true")]
+    pub autostart: bool,
+    /// Host pareado.
+    #[serde(default)]
+    pub host: Option<PairedHost>,
 }
 
 impl Default for ClientConfig {
     fn default() -> Self {
-        Self { server: None, reconnect_secs: default_reconnect() }
+        Self { server: None, reconnect_secs: default_reconnect(), autostart: true, host: None }
+    }
+}
+
+/// Descoberta automática na rede local.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NetworkConfig {
+    #[serde(default = "default_true")]
+    pub discovery: bool,
+    /// Porta UDP de descoberta (igual em todos os computadores).
+    #[serde(default = "default_discovery_port")]
+    pub discovery_port: u16,
+}
+
+impl Default for NetworkConfig {
+    fn default() -> Self {
+        Self { discovery: true, discovery_port: DEFAULT_DISCOVERY_PORT }
     }
 }
 
@@ -126,6 +198,9 @@ fn default_true() -> bool {
 fn default_audio_port() -> u16 {
     DEFAULT_AUDIO_PORT
 }
+fn default_discovery_port() -> u16 {
+    DEFAULT_DISCOVERY_PORT
+}
 fn default_device() -> String {
     "default".into()
 }
@@ -152,7 +227,17 @@ impl Config {
         if self.name.trim().is_empty() {
             return Err(Error::Config("`name` não pode ser vazio".into()));
         }
-        self.shared_key()?;
+        if !self.id.is_empty() && !is_device_id(&self.id) {
+            return Err(Error::Config("`id` deve ter 32 caracteres hexadecimais".into()));
+        }
+        for p in &self.server.paired {
+            SharedKey::from_hex(&p.key)
+                .map_err(|e| Error::Config(format!("chave do cliente pareado \"{}\": {e}", p.name)))?;
+        }
+        if let Some(h) = &self.client.host {
+            SharedKey::from_hex(&h.key)
+                .map_err(|e| Error::Config(format!("chave do host pareado \"{}\": {e}", h.name)))?;
+        }
         let mut edges = HashSet::new();
         for n in &self.server.neighbors {
             if !edges.insert(n.edge) {
@@ -194,22 +279,56 @@ impl Config {
         Ok(())
     }
 
-    pub fn shared_key(&self) -> Result<SharedKey> {
-        SharedKey::from_hex(&self.secret)
+    /// Configuração nova, com valores padrão e identificador gerado.
+    pub fn new(name: &str) -> Self {
+        Self {
+            name: name.to_string(),
+            id: new_device_id(),
+            server: ServerConfig::default(),
+            client: ClientConfig::default(),
+            audio: AudioConfig::default(),
+            network: NetworkConfig::default(),
+            legacy_secret: None,
+        }
+    }
+
+    /// Gera o identificador do dispositivo se ainda não houver um.
+    /// Retorna `true` se a configuração mudou (e deve ser gravada).
+    pub fn ensure_id(&mut self) -> bool {
+        let changed = self.id.is_empty() || self.legacy_secret.is_some();
+        if self.id.is_empty() {
+            self.id = new_device_id();
+        }
+        self.legacy_secret = None;
+        changed
+    }
+
+    /// Chave de pareamento de um cliente, pelo identificador.
+    pub fn paired_client_key(&self, id: &str) -> Option<SharedKey> {
+        self.server.paired.iter().find(|p| p.id == id).and_then(|p| SharedKey::from_hex(&p.key).ok())
+    }
+
+    /// Registra (ou atualiza) um cliente pareado.
+    pub fn add_paired_client(&mut self, client: PairedClient) {
+        self.server.paired.retain(|p| p.id != client.id);
+        self.server.paired.push(client);
     }
 
     /// Gera um arquivo de configuração comentado para o papel indicado.
-    pub fn template(role: TemplateRole, name: &str, secret: &SharedKey) -> String {
-        let secret = secret.to_hex();
+    pub fn template(role: TemplateRole, name: &str) -> String {
+        let id = new_device_id();
+        let common = format!(
+            r#"name = "{name}"
+id = "{id}"   # gerado automaticamente; não copie para outro computador
+"#
+        );
         match role {
             TemplateRole::Server => format!(
                 r#"# multidesk — computador PRINCIPAL (teclado, mouse e headset físicos)
-name = "{name}"
-# Copie exatamente esta chave para o arquivo de configuração dos clientes.
-secret = "{secret}"
-
+{common}
 [server]
-listen = "0.0.0.0:{DEFAULT_CONTROL_PORT}"
+# Os clientes são pareados com o código de 6 dígitos exibido pelo host
+# (`multidesk server` mostra o código no terminal).
 
 # Em qual borda desta tela cada cliente está posicionado.
 [[server.neighbors]]
@@ -223,7 +342,6 @@ edge = "right"   # left | right | top | bottom
 
 [audio]
 enabled = true
-port = {DEFAULT_AUDIO_PORT}
 capture = "default"   # microfone enviado ao cliente
 playback = "default"  # fone onde se ouve o áudio do cliente
 target_latency_ms = 40
@@ -231,16 +349,11 @@ target_latency_ms = 40
             ),
             TemplateRole::Client => format!(
                 r#"# multidesk — computador SECUNDÁRIO (ex.: notebook com Discord)
-name = "{name}"
-secret = "{secret}"
-
-[client]
-server = "192.168.0.10:{DEFAULT_CONTROL_PORT}"
-reconnect_secs = 3
+{common}
+# Pareie com `multidesk pair` (digite o código exibido no host).
 
 [audio]
 enabled = true
-port = 0
 # Áudio do sistema deste computador enviado ao fone do principal.
 # "loopback" captura a saída padrão (Windows/WASAPI).
 capture = "loopback"
@@ -252,6 +365,11 @@ target_latency_ms = 40
             ),
         }
     }
+}
+
+/// Verifica o formato de um identificador de dispositivo.
+pub fn is_device_id(id: &str) -> bool {
+    id.len() == DEVICE_ID_LEN * 2 && id.chars().all(|c| c.is_ascii_hexdigit())
 }
 
 /// Nome padrão deste computador (nome do host, em minúsculas).
@@ -313,36 +431,76 @@ mod tests {
     use super::*;
 
     #[test]
+    fn example_config_parses() {
+        let text = include_str!("../../../config/multidesk.example.toml");
+        let cfg = Config::from_toml_str(text).unwrap();
+        assert!(cfg.legacy_secret.is_none());
+        assert_eq!(cfg.audio.port, 0);
+        assert!(cfg.network.discovery);
+        assert!(cfg.client.host.is_none());
+    }
+
+    #[test]
     fn server_template_parses() {
-        let text = Config::template(TemplateRole::Server, "desktop", &SharedKey::generate());
+        let text = Config::template(TemplateRole::Server, "desktop");
         let cfg = Config::from_toml_str(&text).unwrap();
         assert_eq!(cfg.name, "desktop");
+        assert!(is_device_id(&cfg.id));
         assert_eq!(cfg.server.neighbors[0].edge, Edge::Right);
         assert_eq!(cfg.server.listen.port(), DEFAULT_CONTROL_PORT);
+        assert_eq!(cfg.audio.port, 0);
+        assert!(cfg.network.discovery);
     }
 
     #[test]
     fn client_template_parses() {
-        let text = Config::template(TemplateRole::Client, "notebook", &SharedKey::generate());
+        let text = Config::template(TemplateRole::Client, "notebook");
         let cfg = Config::from_toml_str(&text).unwrap();
-        assert_eq!(cfg.client.server.as_deref(), Some("192.168.0.10:24800"));
+        assert!(cfg.client.host.is_none());
+        assert!(cfg.client.autostart);
         assert_eq!(cfg.audio.capture.parse::<DeviceSelector>().unwrap(), DeviceSelector::Loopback(None));
     }
 
     #[test]
-    fn rejects_duplicate_edges_and_bad_secret() {
-        let secret = SharedKey::generate().to_hex();
-        let dup = format!(
-            "name='a'\nsecret='{secret}'\n[[server.neighbors]]\nname='b'\nedge='left'\n[[server.neighbors]]\nname='c'\nedge='left'\n"
-        );
-        assert!(Config::from_toml_str(&dup).is_err());
-        assert!(Config::from_toml_str("name='a'\nsecret='123'\n").is_err());
+    fn rejects_duplicate_edges_and_bad_keys() {
+        let dup = "name='a'\n[[server.neighbors]]\nname='b'\nedge='left'\n[[server.neighbors]]\nname='c'\nedge='left'\n";
+        assert!(Config::from_toml_str(dup).is_err());
+        let bad = "name='a'\n[[server.paired]]\nid='x'\nname='nb'\nkey='123'\n";
+        assert!(Config::from_toml_str(bad).is_err());
+        assert!(Config::from_toml_str("name='a'\nid='zz'\n").is_err());
+    }
+
+    #[test]
+    fn legacy_secret_is_accepted_and_dropped() {
+        let mut cfg = Config::from_toml_str(&format!("name='a'\nsecret='{}'\n", "ab".repeat(32))).unwrap();
+        assert!(cfg.ensure_id());
+        assert!(is_device_id(&cfg.id));
+        let text = toml::to_string(&cfg).unwrap();
+        assert!(!text.contains("secret"));
+        assert!(!cfg.ensure_id());
+    }
+
+    #[test]
+    fn paired_clients_are_replaced_by_id() {
+        let mut cfg = Config::new("desktop");
+        let key = SharedKey::generate().to_hex();
+        cfg.add_paired_client(PairedClient { id: "1".into(), name: "nb".into(), key: key.clone() });
+        cfg.add_paired_client(PairedClient { id: "1".into(), name: "notebook".into(), key });
+        assert_eq!(cfg.server.paired.len(), 1);
+        assert_eq!(cfg.server.paired[0].name, "notebook");
+        assert!(cfg.paired_client_key("1").is_some());
+        assert!(cfg.paired_client_key("2").is_none());
     }
 
     #[test]
     fn save_and_reload_roundtrip() {
-        let text = Config::template(TemplateRole::Server, "desktop", &SharedKey::generate());
-        let cfg = Config::from_toml_str(&text).unwrap();
+        let mut cfg = Config::new("desktop");
+        cfg.client.host = Some(PairedHost {
+            id: new_device_id(),
+            name: "pc".into(),
+            key: SharedKey::generate().to_hex(),
+            address: Some("192.168.0.10:24800".into()),
+        });
         let dir = std::env::temp_dir().join(format!("multidesk-test-{}", std::process::id()));
         let path = dir.join(CONFIG_FILE);
         cfg.save(&path).unwrap();

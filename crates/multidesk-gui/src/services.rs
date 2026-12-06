@@ -8,10 +8,11 @@ use std::collections::BTreeMap;
 use std::future::Future;
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::Result;
-use multidesk_core::config::{Config, Neighbor};
+use multidesk_client::discovery::{discover, FoundHost};
+use multidesk_core::config::{Config, Neighbor, PairedClient, PairedHost};
 use multidesk_core::events::{EventSink, ServiceEvent};
 use multidesk_core::input::ScreenSize;
 use multidesk_daemon::ServerOptions;
@@ -76,6 +77,10 @@ pub struct ServerStatus {
     pub peers: BTreeMap<String, PeerInfo>,
     pub focus: Option<String>,
     pub last_error: Option<String>,
+    /// Código de pareamento exibido ao usuário.
+    pub pairing_code: Option<String>,
+    /// Último nome que errou o código (para avisar na tela).
+    pub last_pairing_failure: Option<String>,
 }
 
 /// Estado da conexão do cliente.
@@ -102,6 +107,27 @@ pub struct ClientStatus {
     pub focus: bool,
     pub audio: bool,
     pub last_error: Option<String>,
+    /// O host recusou este computador por não reconhecê-lo.
+    pub not_paired: bool,
+}
+
+/// Resultado da busca de hosts na rede.
+#[derive(Debug, Clone, Default)]
+pub struct Discovery {
+    pub hosts: Vec<FoundHost>,
+    pub searching: bool,
+    pub last: Option<Instant>,
+    pub error: Option<String>,
+}
+
+/// Pareamento em andamento ou concluído.
+#[derive(Debug, Clone, Default)]
+pub enum PairingState {
+    #[default]
+    Idle,
+    Running,
+    Done(PairedHost),
+    Failed(String),
 }
 
 /// Inicia, para e acompanha os serviços.
@@ -111,6 +137,12 @@ pub struct Controller {
     server_events: (mpsc::UnboundedSender<ServiceEvent>, mpsc::UnboundedReceiver<ServiceEvent>),
     client_events: (mpsc::UnboundedSender<ServiceEvent>, mpsc::UnboundedReceiver<ServiceEvent>),
     layout: watch::Sender<Vec<Neighbor>>,
+    paired: watch::Sender<Vec<PairedClient>>,
+    /// Runtime para tarefas curtas (descoberta, pareamento).
+    tasks: Option<tokio::runtime::Runtime>,
+    discovery: Arc<Mutex<Discovery>>,
+    pairing: Arc<Mutex<PairingState>>,
+    new_paired: Vec<PairedClient>,
     pub server_status: ServerStatus,
     pub client_status: ClientStatus,
 }
@@ -132,6 +164,11 @@ impl Default for Controller {
             server_events: mpsc::unbounded_channel(),
             client_events: mpsc::unbounded_channel(),
             layout: watch::channel(Vec::new()).0,
+            paired: watch::channel(Vec::new()).0,
+            tasks: None,
+            discovery: Arc::default(),
+            pairing: Arc::default(),
+            new_paired: Vec::new(),
             server_status: ServerStatus::default(),
             client_status: ClientStatus::default(),
         }
@@ -152,9 +189,11 @@ impl Controller {
         // Descarta eventos de uma execução anterior.
         while self.server_events.1.try_recv().is_ok() {}
         self.layout.send_replace(config.server.neighbors.clone());
+        self.paired.send_replace(config.server.paired.clone());
         let options = ServerOptions {
             events: EventSink::new(self.server_events.0.clone()),
             layout: Some(self.layout.subscribe()),
+            paired: Some(self.paired.subscribe()),
         };
         self.server = Some(Service::spawn("mdk-server", multidesk_daemon::run_with(config, options))?);
         self.server_status = ServerStatus { running: true, ..ServerStatus::default() };
@@ -169,6 +208,7 @@ impl Controller {
         self.server_status.listening = None;
         self.server_status.peers.clear();
         self.server_status.focus = None;
+        self.server_status.pairing_code = None;
     }
 
     pub fn start_client(&mut self, config: Config) -> Result<()> {
@@ -194,9 +234,88 @@ impl Controller {
         self.layout.send_replace(neighbors);
     }
 
+    /// Atualiza a lista de clientes pareados do servidor em execução.
+    pub fn update_paired(&self, paired: Vec<PairedClient>) {
+        self.paired.send_replace(paired);
+    }
+
+    /// Clientes pareados desde a última chamada (para gravar na configuração).
+    pub fn take_new_paired(&mut self) -> Vec<PairedClient> {
+        std::mem::take(&mut self.new_paired)
+    }
+
+    fn tasks(&mut self) -> Option<&tokio::runtime::Runtime> {
+        if self.tasks.is_none() {
+            match tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(1)
+                .thread_name("mdk-tasks")
+                .enable_all()
+                .build()
+            {
+                Ok(rt) => self.tasks = Some(rt),
+                Err(e) => tracing::error!(%e, "não foi possível criar o runtime de tarefas"),
+            }
+        }
+        self.tasks.as_ref()
+    }
+
+    /// Estado atual da busca de hosts.
+    pub fn discovery(&self) -> Discovery {
+        self.discovery.lock().clone()
+    }
+
+    /// Procura hosts na rede (em segundo plano), se não houver busca ativa.
+    pub fn refresh_hosts(&mut self, port: u16) {
+        if self.discovery.lock().searching {
+            return;
+        }
+        let state = self.discovery.clone();
+        let Some(rt) = self.tasks() else { return };
+        state.lock().searching = true;
+        rt.spawn(async move {
+            let result = discover(port, Duration::from_millis(1500)).await;
+            let mut d = state.lock();
+            d.searching = false;
+            d.last = Some(Instant::now());
+            match result {
+                Ok(hosts) => {
+                    d.hosts = hosts;
+                    d.error = None;
+                }
+                Err(e) => d.error = Some(e.to_string()),
+            }
+        });
+    }
+
+    /// Estado do pareamento.
+    pub fn pairing(&self) -> PairingState {
+        self.pairing.lock().clone()
+    }
+
+    pub fn reset_pairing(&self) {
+        *self.pairing.lock() = PairingState::Idle;
+    }
+
+    /// Pareia com o host em `address` usando o código digitado.
+    pub fn pair(&mut self, config: Config, address: String, code: String) {
+        let state = self.pairing.clone();
+        let Some(rt) = self.tasks() else { return };
+        *state.lock() = PairingState::Running;
+        rt.spawn(async move {
+            let result = multidesk_client::pair(&config, &address, &code).await;
+            *state.lock() = match result {
+                Ok(host) => PairingState::Done(host),
+                Err(e) => PairingState::Failed(format!("{e:#}")),
+            };
+        });
+    }
+
     /// Processa eventos pendentes e detecta serviços encerrados.
     pub fn poll(&mut self) {
         while let Ok(ev) = self.server_events.1.try_recv() {
+            if let ServiceEvent::ClientPaired { client } = &ev {
+                self.new_paired.push(client.clone());
+            }
             apply_server_event(&mut self.server_status, ev);
         }
         while let Ok(ev) = self.client_events.1.try_recv() {
@@ -223,6 +342,11 @@ fn apply_server_event(status: &mut ServerStatus, ev: ServiceEvent) {
             status.screen = Some(screen);
             status.last_error = None;
         }
+        ServiceEvent::PairingCode { code } => {
+            status.pairing_code = Some(code);
+        }
+        ServiceEvent::PairingFailed { name } => status.last_pairing_failure = Some(name),
+        ServiceEvent::ClientPaired { .. } => status.last_pairing_failure = None,
         ServiceEvent::PeerConnected { name, addr, screen, .. } => {
             status.peers.insert(name, PeerInfo { addr, screen, audio: false });
         }
@@ -249,7 +373,9 @@ fn apply_client_event(status: &mut ClientStatus, ev: ServiceEvent) {
         ServiceEvent::ClientConnected { server_name, addr } => {
             status.state = ClientState::Connected { server_name, addr };
             status.last_error = None;
+            status.not_paired = false;
         }
+        ServiceEvent::ClientNotPaired => status.not_paired = true,
         ServiceEvent::ClientDisconnected { reason } => {
             status.state = ClientState::Retrying { reason };
             status.audio = false;

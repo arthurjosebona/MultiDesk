@@ -7,14 +7,14 @@ use std::time::{Duration, Instant};
 
 use egui::{Align, Color32, Layout, RichText, TextureHandle};
 use multidesk_audio::DeviceInfo;
-use multidesk_core::config::{default_name, Config, TemplateRole};
-use multidesk_core::crypto::SharedKey;
+use multidesk_core::config::{default_name, Config};
 use multidesk_core::input::ScreenSize;
 
 use crate::logs::{LogBuffer, LogControl};
 use crate::net::LocalIps;
 use crate::services::{ClientState, Controller};
 use crate::theme;
+use crate::views::client::ClientUi;
 use crate::views::layout::LayoutEditor;
 use crate::views::logs::LogViewState;
 
@@ -25,10 +25,11 @@ pub enum Tab {
     Client,
     Layout,
     Logs,
+    Settings,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 4] = [Tab::Host, Tab::Client, Tab::Layout, Tab::Logs];
+    pub const ALL: [Tab; 5] = [Tab::Host, Tab::Client, Tab::Layout, Tab::Logs, Tab::Settings];
 
     fn label(self) -> &'static str {
         match self {
@@ -36,6 +37,7 @@ impl Tab {
             Tab::Client => "💻  Cliente",
             Tab::Layout => "🗺  Monitores",
             Tab::Logs => "📜  Logs",
+            Tab::Settings => "⚙  Configurações",
         }
     }
 
@@ -45,6 +47,7 @@ impl Tab {
             Tab::Client => "cliente",
             Tab::Layout => "monitores",
             Tab::Logs => "logs",
+            Tab::Settings => "configuracoes",
         }
     }
 }
@@ -95,6 +98,9 @@ struct Snapshot {
     dir: PathBuf,
     step: usize,
     frames: u32,
+    /// Início da exibição da tela atual (tarefas em segundo plano, como a
+    /// busca de hosts, precisam de um tempo para aparecer).
+    since: Option<Instant>,
     pending: Arc<AtomicBool>,
 }
 
@@ -110,8 +116,9 @@ pub struct MultideskApp {
     pub(crate) log_control: LogControl,
     pub(crate) log_view: LogViewState,
     pub(crate) devices: DeviceCache,
-    pub(crate) show_secret: bool,
-    pub(crate) confirm_new_key: bool,
+    pub(crate) client_ui: ClientUi,
+    /// Cliente pareado aguardando confirmação para ser esquecido.
+    pub(crate) confirm_forget: Option<String>,
     pub(crate) layout: LayoutEditor,
     pub(crate) detected_screen: Option<ScreenSize>,
     toast: Option<(String, Color32, Instant)>,
@@ -123,17 +130,26 @@ impl MultideskApp {
     pub fn new(cc: &eframe::CreationContext<'_>, logs: LogBuffer, log_control: LogControl) -> Self {
         theme::apply(&cc.egui_ctx);
 
-        let config_path = Config::default_path().unwrap_or_else(|_| PathBuf::from("multidesk.toml"));
-        let (config, first_run) = match Config::load(&config_path) {
+        let config_path = std::env::var_os("MULTIDESK_CONFIG")
+            .map(PathBuf::from)
+            .or_else(|| Config::default_path().ok())
+            .unwrap_or_else(|| PathBuf::from("multidesk.toml"));
+        let (mut config, first_run) = match Config::load(&config_path) {
             Ok(c) => (c, false),
             Err(e) => {
                 if config_path.exists() {
                     tracing::error!(%e, "configuração inválida; usando valores padrão");
                 }
-                let text = Config::template(TemplateRole::Server, &default_name(), &SharedKey::generate());
-                (Config::from_toml_str(&text).expect("modelo padrão é válido"), true)
+                (Config::new(&default_name()), true)
             }
         };
+        // Arquivos antigos ganham identificador; gravado sem perguntar.
+        let upgraded = config.ensure_id() && !first_run;
+        if upgraded {
+            if let Err(e) = config.save(&config_path) {
+                tracing::warn!(%e, "não foi possível atualizar a configuração");
+            }
+        }
         tracing::info!(arquivo = %config_path.display(), "configuração carregada");
 
         let detected_screen = multidesk_input::screen_size().ok();
@@ -141,6 +157,7 @@ impl MultideskApp {
             dir: PathBuf::from(dir),
             step: 0,
             frames: 0,
+            since: None,
             pending: Arc::new(AtomicBool::new(false)),
         });
 
@@ -155,8 +172,8 @@ impl MultideskApp {
             log_control,
             log_view: LogViewState::default(),
             devices: DeviceCache::default(),
-            show_secret: false,
-            confirm_new_key: false,
+            client_ui: ClientUi::default(),
+            confirm_forget: None,
             layout: LayoutEditor::default(),
             detected_screen,
             toast: None,
@@ -164,9 +181,32 @@ impl MultideskApp {
             snapshot,
         };
         if first_run {
-            app.notify("Bem-vindo! Uma configuração nova foi criada — revise e salve.", theme::ACCENT);
+            // Uma configuração nova já nasce gravada: não há nada a revisar.
+            app.save_config();
+            app.notify(
+                "Bem-vindo! Escolha Host neste computador principal ou Cliente no outro.",
+                theme::ACCENT,
+            );
+        }
+        if app.snapshot.is_none() {
+            if app.config.server.autostart {
+                app.start_server();
+            } else if app.config.client.autostart && app.config.client.host.is_some() {
+                app.tab = Tab::Client;
+                app.start_client();
+            }
         }
         app
+    }
+
+    /// Aplica uma mudança que deve ir direto para o disco (pareamentos),
+    /// sem gravar junto outras edições ainda não salvas.
+    pub(crate) fn persist(&mut self, change: impl Fn(&mut Config)) {
+        change(&mut self.config);
+        change(&mut self.saved);
+        if let Err(e) = self.saved.save(&self.config_path) {
+            self.notify(format!("Não foi possível salvar: {e}"), theme::ERROR);
+        }
     }
 
     /// Mostra uma mensagem temporária na barra inferior.
@@ -204,8 +244,8 @@ impl MultideskApp {
     }
 
     pub(crate) fn start_client(&mut self) {
-        if self.config.client.server.as_deref().is_none_or(|s| s.trim().is_empty()) {
-            self.notify("Informe o endereço do host antes de conectar.", theme::WARN);
+        if self.config.client.host.is_none() {
+            self.notify("Pareie com um host antes de conectar.", theme::WARN);
             return;
         }
         if !self.save_config() {
@@ -215,11 +255,6 @@ impl MultideskApp {
             Ok(()) => self.notify("Cliente iniciado.", theme::OK),
             Err(e) => self.notify(format!("Falha ao iniciar o cliente: {e:#}"), theme::ERROR),
         }
-    }
-
-    /// Porta TCP em que o host escuta (para instruções de conexão).
-    pub(crate) fn listen_port(&self) -> u16 {
-        self.controller.server_status.listening.map_or(self.config.server.listen.port(), |a| a.port())
     }
 
     fn top_bar(&mut self, ui: &mut egui::Ui) {
@@ -233,7 +268,6 @@ impl MultideskApp {
             ui.separator();
 
             ui.label(RichText::new("Seus IPs:").color(theme::MUTED));
-            let port = self.listen_port();
             let all: Vec<_> = self.ips.get().to_vec();
             if all.is_empty() {
                 theme::pill(ui, "sem rede", theme::WARN);
@@ -248,11 +282,7 @@ impl MultideskApp {
                         egui::Button::new(RichText::new(&text).monospace().strong().color(theme::ACCENT))
                             .frame(true),
                     )
-                    .on_hover_text(format!(
-                        "Interface: {}\nClique para copiar.\nNos clientes use: {}",
-                        ip.interface,
-                        host_port(&text, port)
-                    ));
+                    .on_hover_text(format!("Interface: {}\nClique para copiar.", ip.interface));
                 if resp.clicked() {
                     ui.ctx().copy_text(text.clone());
                     self.notify(format!("IP {text} copiado."), theme::ACCENT);
@@ -379,10 +409,12 @@ impl MultideskApp {
         let tab = Tab::ALL[snap.step];
         self.tab = tab;
         snap.frames += 1;
-        if snap.frames < 20 {
+        let since = *snap.since.get_or_insert_with(Instant::now);
+        if snap.frames < 20 || since.elapsed() < Duration::from_secs(2) {
             return;
         }
         snap.frames = 0;
+        snap.since = None;
         snap.step += 1;
         snap.pending.store(true, Ordering::Release);
         let path = snap.dir.join(format!("{}-{}.png", snap.step, tab.slug()));
@@ -407,6 +439,11 @@ impl MultideskApp {
 impl eframe::App for MultideskApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.controller.poll();
+        for client in self.controller.take_new_paired() {
+            let name = client.name.clone();
+            self.persist(|c| c.add_paired_client(client.clone()));
+            self.notify(format!("\"{name}\" pareado! Posicione-o na aba Monitores."), theme::OK);
+        }
         let ctx = ui.ctx().clone();
         self.drive_snapshot(&ctx);
         // Mantém status, IPs e logs atualizados sem consumir CPU à toa.
@@ -442,16 +479,8 @@ impl eframe::App for MultideskApp {
                 Tab::Client => self.client_view(ui),
                 Tab::Layout => self.layout_view(ui),
                 Tab::Logs => self.logs_view(ui),
+                Tab::Settings => self.settings_view(ui),
             });
-    }
-}
-
-/// `ip:porta`, com colchetes para IPv6.
-pub(crate) fn host_port(ip: &str, port: u16) -> String {
-    if ip.contains(':') {
-        format!("[{ip}]:{port}")
-    } else {
-        format!("{ip}:{port}")
     }
 }
 

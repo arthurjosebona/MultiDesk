@@ -12,7 +12,7 @@ members = [
 default-members = ["crates/multidesk-cli", "crates/multidesk-gui"]
 
 [workspace.package]
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 rust-version = "1.80"
 license = "MIT"
@@ -21,11 +21,11 @@ authors = ["multidesk contributors"]
 
 [workspace.dependencies]
 # Crates internos
-multidesk-core = { path = "crates/multidesk-core", version = "0.2.0" }
-multidesk-input = { path = "crates/multidesk-input", version = "0.2.0" }
-multidesk-audio = { path = "crates/multidesk-audio", version = "0.2.0" }
-multidesk-daemon = { path = "crates/multidesk-daemon", version = "0.2.0" }
-multidesk-client = { path = "crates/multidesk-client", version = "0.2.0" }
+multidesk-core = { path = "crates/multidesk-core", version = "0.3.0" }
+multidesk-input = { path = "crates/multidesk-input", version = "0.3.0" }
+multidesk-audio = { path = "crates/multidesk-audio", version = "0.3.0" }
+multidesk-daemon = { path = "crates/multidesk-daemon", version = "0.3.0" }
+multidesk-client = { path = "crates/multidesk-client", version = "0.3.0" }
 
 # Runtime assíncrono e rede
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "sync", "time", "signal"] }
@@ -46,6 +46,7 @@ sha2 = "0.10"
 rand = "0.8"
 hex = "0.4"
 zeroize = { version = "1", features = ["derive"] }
+spake2 = "0.4"
 
 # Plataforma
 rdev = "0.5"
@@ -59,6 +60,7 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 clap = { version = "4", features = ["derive", "env"] }
 parking_lot = "0.12"
+if-addrs = "0.15"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

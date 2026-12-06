@@ -28,7 +28,7 @@ pub const KEY_LEN: usize = 32;
 /// Sobrecarga do tag de autenticação Poly1305.
 pub const TAG_LEN: usize = 16;
 
-/// Chave pré-compartilhada entre os computadores.
+/// Chave simétrica de 256 bits (chave de pareamento ou resultado do PAKE).
 #[derive(Clone, Zeroize, ZeroizeOnDrop)]
 pub struct SharedKey([u8; KEY_LEN]);
 
@@ -43,15 +43,20 @@ impl SharedKey {
     /// Lê a chave no formato hexadecimal (64 caracteres).
     pub fn from_hex(s: &str) -> Result<Self> {
         let bytes =
-            hex::decode(s.trim()).map_err(|_| Error::Config("`secret` deve ser hexadecimal".into()))?;
+            hex::decode(s.trim()).map_err(|_| Error::Config("a chave deve ser hexadecimal".into()))?;
         let key: [u8; KEY_LEN] = bytes.try_into().map_err(|_| {
-            Error::Config(format!("`secret` deve ter {} caracteres hexadecimais", KEY_LEN * 2))
+            Error::Config(format!("a chave deve ter {} caracteres hexadecimais", KEY_LEN * 2))
         })?;
         Ok(Self(key))
     }
 
     pub fn to_hex(&self) -> String {
         hex::encode(self.0)
+    }
+
+    /// Cria a chave a partir de bytes já gerados (ex.: saída do PAKE).
+    pub fn from_bytes(bytes: [u8; KEY_LEN]) -> Self {
+        Self(bytes)
     }
 }
 

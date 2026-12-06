@@ -6,6 +6,35 @@ e o projeto adota [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
 ## [Não lançado]
 
+## [0.3.0] - 2026-12-06
+
+### Adicionado
+- **Pareamento por código de 6 dígitos** (estilo AnyDesk): o host exibe o
+  código, o cliente o digita uma vez. Usa SPAKE2, troca o código após 3 erros
+  e a cada pareamento, e grava uma chave de 256 bits por dispositivo.
+- **Busca automática de hosts** na rede local (broadcast UDP 24802): o cliente
+  encontra o host pareado mesmo que o IP dele mude.
+- CLI: comandos `multidesk pair` e `multidesk hosts`.
+- Interface: código de pareamento em destaque na tela Host, lista de
+  computadores pareados com opção de esquecer, lista de hosts encontrados na
+  tela Cliente e nova aba **Configurações** com a seção **Avançado** (portas,
+  busca, endereço fixo do host, reconexão e latência do áudio).
+- Início automático do host ou do cliente ao abrir a interface.
+- A interface respeita `MULTIDESK_CONFIG`, como a CLI.
+
+### Alterado
+- **Portas automáticas**: o host usa a próxima porta TCP livre se a 24800
+  estiver ocupada e o áudio usa portas UDP automáticas.
+- Protocolo v2 (incompatível com a v0.2.0): o handshake leva identificador e
+  nome do dispositivo e pode recusar clientes não pareados.
+- A chave compartilhada (`secret`) e o comando `keygen` foram removidos;
+  arquivos antigos continuam abrindo, mas é preciso parear de novo.
+
+### Corrigido
+- Mouse parado no canto da tela do host ao passar para o cliente: o
+  reposicionamento do cursor agora chega ao sistema e os deslocamentos são
+  medidos a partir da posição real, então o mouse se move no cliente.
+
 ## [0.2.0] - 2026-12-06
 
 ### Adicionado
@@ -66,7 +95,8 @@ Versão inicial do código (tag sem pacotes binários publicados).
   `keygen` e `config-path`.
 - Binário Windows declarado como "DPI aware" (Per-Monitor V2).
 
-[Não lançado]: https://github.com/arthurjosebona/MultiDesk/compare/v0.2.0...HEAD
+[Não lançado]: https://github.com/arthurjosebona/MultiDesk/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/arthurjosebona/MultiDesk/releases/tag/v0.3.0
 [0.2.0]: https://github.com/arthurjosebona/MultiDesk/releases/tag/v0.2.0
 [0.1.1]: https://github.com/arthurjosebona/MultiDesk/releases/tag/v0.1.1
 [0.1.0]: https://github.com/arthurjosebona/MultiDesk/releases/tag/v0.1.0

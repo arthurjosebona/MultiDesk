@@ -30,7 +30,8 @@ cargo fmt --all
 cargo run -p multidesk-gui                    # interface gráfica
 cargo run --bin multidesk -- devices           # lista dispositivos de áudio
 cargo run --bin multidesk -- -v server         # servidor com logs de debug
-cargo run --bin multidesk -- client --server 192.168.0.10:24800
+cargo run --bin multidesk -- pair             # pareia com o código exibido no host
+cargo run --bin multidesk -- client           # conecta ao host pareado
 ```
 
 No Linux, o build precisa de: `pkg-config libasound2-dev libx11-dev libxtst-dev libxi-dev`
@@ -68,22 +69,24 @@ crates/
   multidesk-core/    lógica pura e testável, sem dependência de dispositivo
     input.rs         InputEvent, KeyCode (lista canônica via with_key_list!), ScreenSize
     protocol.rs      Handshake (claro) e ControlMessage (cifrado)
-    crypto.rs        PSK, HKDF-SHA256, ChaCha20-Poly1305 (fluxo e datagrama)
-    transport.rs     handshake + canal TCP enquadrado e cifrado
+    crypto.rs        chave de pareamento, HKDF-SHA256, ChaCha20-Poly1305
+    pairing.rs       código de 6 dígitos, SPAKE2, identificador do dispositivo
+    discovery.rs     mensagens de busca de hosts (UDP broadcast)
+    transport.rs     handshake (Connect ou Pair) + canal TCP enquadrado e cifrado
     topology.rs      FocusRouter: máquina de estados de foco entre telas
     audio.rs         formato do fio, PCM16, pacote UDP, remix, resampler, jitter buffer
-    config.rs        multidesk.toml, modelos de `init`, DeviceSelector
+    config.rs        multidesk.toml, pareamentos, modelos de `init`, DeviceSelector
   multidesk-input/   captura (rdev::grab/listen) e injeção (rdev::simulate)
   multidesk-audio/   cpal + rtrb + UDP: AudioLink bidirecional
   multidesk-daemon/  servidor: listener TCP, sessões, captura → roteador → clientes
-  multidesk-client/  cliente: conexão com reconexão, injeção, áudio
-  multidesk-cli/     binário `multidesk` (clap): init, server, client, devices, keygen
+  multidesk-client/  cliente: busca do host, pareamento, conexão com reconexão, injeção, áudio
+  multidesk-cli/     binário `multidesk` (clap): server, pair, client, hosts, devices, init
   multidesk-gui/     binário `multidesk-gui` (egui/eframe 0.38, Rust >= 1.95)
     app.rs           janela: barra de IPs, navegação, barra de status, modo snapshot
     services.rs      Controller: roda servidor/cliente em runtimes tokio próprios
     logs.rs          camada tracing → buffer exibido na tela de logs
     net.rs           descoberta e ordenação dos IPs locais
-    views/           telas host, client, layout (editor de monitores), logs
+    views/           telas host, client, layout (editor de monitores), logs, settings (Avançado)
 ```
 
 Regra de dependência: `core` não depende de nenhum outro crate interno nem de
@@ -111,13 +114,23 @@ Mantenha estas regras ao alterar o código:
    (podem conter senhas). Nunca versione arquivos `multidesk.toml` reais.
 6. **Protocolo**: qualquer mudança incompatível em `ControlMessage`, no
    handshake ou no pacote de áudio exige incrementar `PROTOCOL_VERSION`.
-7. **Teclas presas**: o cliente libera teclas e botões pressionados ao
+7. **Pareamento**: o código de 6 dígitos só é usado como senha do SPAKE2;
+   nunca o envie nem o registre fora da tela/terminal do host. Cada cliente
+   tem a própria chave (`[[server.paired]]`); o servidor rejeita
+   identificadores desconhecidos com `Reject { NotPaired }`. Um pedido de
+   conexão nunca pode ser admitido como pareamento e vice-versa.
+8. **Portas automáticas**: nada deve exigir porta fixa. O host anuncia a porta
+   TCP real pela descoberta; portas configuráveis só em "Avançado".
+9. **Eco do reposicionamento**: no `FocusRouter`, o `MouseMove` que confirma o
+   warp para a âncora deve passar (`Decision::Pass`) e os deltas são medidos
+   a partir da posição ecoada, não da âncora teórica.
+10. **Teclas presas**: o cliente libera teclas e botões pressionados ao
    receber `Leave` e ao perder a conexão. Preserve esse comportamento.
-8. `unsafe` é proibido no workspace (`unsafe_code = "forbid"`).
-9. **Captura única por processo**: `rdev::grab` só pode ser iniciado uma vez;
+11. `unsafe` é proibido no workspace (`unsafe_code = "forbid"`).
+12. **Captura única por processo**: `rdev::grab` só pode ser iniciado uma vez;
    o daemon usa um `CaptureHub` global que encaminha eventos ao servidor
    ativo. Parar e reiniciar o host na GUI reaproveita a mesma captura.
-10. **GUI não bloqueia**: a thread da interface nunca espera rede ou áudio;
+13. **GUI não bloqueia**: a thread da interface nunca espera rede ou áudio;
     serviços rodam em runtimes próprios e reportam por `EventSink`.
 
 ## Convenções
@@ -144,7 +157,6 @@ thread rx do par (decifra, `JitterBuffer`, converte ao formato do dispositivo)
 ## Próximos passos sugeridos
 
 - Codec Opus opcional (byte de codec já reservado no pacote).
-- Descoberta automática via mDNS.
 - Compartilhamento de área de transferência.
 - Suporte a múltiplos monitores no servidor (layout por monitor).
 - Backend de entrada para Wayland (libei / portal RemoteDesktop).

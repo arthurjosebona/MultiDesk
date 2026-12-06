@@ -62,6 +62,11 @@ pub const RELEASE_KEY: KeyCode = KeyCode::ScrollLock;
 /// A cada quantos eventos sem sincronia o reposicionamento é reenviado.
 const RESYNC_EVERY: u32 = 8;
 
+/// Distância máxima (px) entre o eco do reposicionamento e o centro teórico.
+/// A conversão para coordenadas absolutas do sistema pode arredondar alguns
+/// pixels, principalmente com escala de tela diferente de 100%.
+const SYNC_TOLERANCE: f64 = 3.0;
+
 #[derive(Debug, Clone)]
 struct RemoteFocus {
     peer: Arc<str>,
@@ -69,8 +74,9 @@ struct RemoteFocus {
     screen: ScreenSize,
     x: f64,
     y: f64,
-    /// Só aceitamos deltas depois de observar o cursor local no centro.
-    synced: bool,
+    /// Posição real do cursor local estacionado (eco do reposicionamento).
+    /// `None` até o eco chegar; antes disso nenhum delta é aceito.
+    anchor: Option<(f64, f64)>,
     unsynced_events: u32,
 }
 
@@ -182,15 +188,8 @@ impl FocusRouter {
         let (ax, ay) = self.local.center();
         out(RouterAction::Send { peer: peer.clone(), msg: ControlMessage::Enter { x: rx, y: ry } });
         out(RouterAction::WarpLocal { x: ax, y: ay });
-        self.focus = Focus::Remote(RemoteFocus {
-            peer,
-            edge,
-            screen,
-            x: rx,
-            y: ry,
-            synced: false,
-            unsynced_events: 0,
-        });
+        self.focus =
+            Focus::Remote(RemoteFocus { peer, edge, screen, x: rx, y: ry, anchor: None, unsynced_events: 0 });
         Decision::Suppress
     }
 
@@ -211,18 +210,21 @@ impl FocusRouter {
                 Decision::Suppress
             }
             InputEvent::MouseMove { x, y } => {
-                let (dx, dy) = (x - ax, y - ay);
-                if !r.synced {
-                    if dx.abs() <= 1.0 && dy.abs() <= 1.0 {
-                        r.synced = true;
-                    } else {
-                        r.unsynced_events += 1;
-                        if r.unsynced_events % RESYNC_EVERY == 0 {
-                            out(RouterAction::WarpLocal { x: ax, y: ay });
-                        }
+                let Some((px, py)) = r.anchor else {
+                    if (x - ax).abs() <= SYNC_TOLERANCE && (y - ay).abs() <= SYNC_TOLERANCE {
+                        // Eco do reposicionamento: precisa chegar ao sistema,
+                        // senão o cursor local nunca sai da borda e cada
+                        // movimento vira um salto até o limite da tela.
+                        r.anchor = Some((x, y));
+                        return Decision::Pass;
+                    }
+                    r.unsynced_events += 1;
+                    if r.unsynced_events % RESYNC_EVERY == 0 {
+                        out(RouterAction::WarpLocal { x: ax, y: ay });
                     }
                     return Decision::Suppress;
-                }
+                };
+                let (dx, dy) = (x - px, y - py);
                 if dx == 0.0 && dy == 0.0 {
                     return Decision::Suppress;
                 }
@@ -372,6 +374,32 @@ mod tests {
             other => panic!("ação inesperada: {other:?}"),
         }
         assert_eq!(a[1], RouterAction::WarpLocal { x: 960.0, y: 540.0 });
+    }
+
+    #[test]
+    fn warp_echo_reaches_the_system() {
+        let mut r = router();
+        run(&mut r, mv(1919.0, 540.0));
+        // O eco do reposicionamento precisa passar, senão o cursor local fica
+        // preso na borda (bug do cursor travado no canto do cliente).
+        let (d, a) = run(&mut r, mv(960.0, 540.0));
+        assert_eq!(d, Decision::Pass);
+        assert!(a.is_empty());
+    }
+
+    #[test]
+    fn deltas_are_measured_from_the_real_anchor() {
+        let mut r = router();
+        run(&mut r, mv(1919.0, 540.0));
+        // O sistema arredondou o centro para (959, 541).
+        run(&mut r, mv(959.0, 541.0));
+        let (_, a) = run(&mut r, mv(959.0, 541.0));
+        assert!(a.is_empty(), "posição igual à âncora não é movimento");
+        let (_, a) = run(&mut r, mv(964.0, 541.0));
+        assert!(matches!(
+            &a[0],
+            RouterAction::Send { msg: ControlMessage::Input(InputEvent::MouseMove { x, .. }), .. } if *x == 5.0
+        ));
     }
 
     #[test]

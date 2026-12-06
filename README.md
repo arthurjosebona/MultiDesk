@@ -16,12 +16,17 @@ notebook, enquanto o som do notebook toca no mesmo fone.
   (esquerda, direita, acima, abaixo).
 - 🎧 **Áudio bidirecional** de baixa latência: microfone do principal → cliente
   e áudio do sistema do cliente → fone do principal.
-- 🔒 **Tráfego cifrado e autenticado** (ChaCha20-Poly1305, chave de 256 bits).
+- 🔢 **Pareamento por código de 6 dígitos**, como no AnyDesk: o host mostra o
+  código, o outro computador o digita uma única vez. Sem chaves para copiar.
+- 📡 **Sem configurar IP nem porta**: o cliente encontra o host sozinho na
+  rede local e as portas são escolhidas automaticamente.
+- 🔒 **Tráfego cifrado e autenticado** (SPAKE2 no pareamento, ChaCha20-Poly1305
+  com chave de 256 bits por dispositivo).
 - 🪟 **Interface gráfica** com telas de host e cliente, editor de posição dos
   monitores (arrastar e soltar) e visualizador de logs — além da CLI.
 - 🦀 **Rust**, sem `unsafe`, multiplataforma (Windows e Linux/X11).
 
-> Status: **v0.1.x — versão de teste**. A base funcional está pronta; veja as
+> Status: **v0.x — versão de teste**. A base funcional está pronta; veja as
 > [limitações conhecidas](#limitações-conhecidas).
 
 ## Como funciona
@@ -36,9 +41,11 @@ notebook, enquanto o som do notebook toca no mesmo fone.
   └───────────────────────────────────────┘      └───────────────────────────┘
 ```
 
-- **Controle (TCP 24800):** handshake com chave compartilhada, depois
-  mensagens cifradas com eventos de entrada e sinais de foco.
-- **Áudio (UDP 24801):** PCM 16 bits, 48 kHz, estéreo, quadros de 10 ms,
+- **Busca (UDP 24802):** o cliente pergunta em broadcast quem é host na rede;
+  o host responde com nome, identificador e a porta TCP em uso.
+- **Controle (TCP, porta preferida 24800):** handshake com a chave do
+  pareamento, depois mensagens cifradas com eventos de entrada e sinais de foco.
+- **Áudio (UDP, porta automática):** PCM 16 bits, 48 kHz, estéreo, quadros de 10 ms,
   cifrados individualmente, com jitter buffer e latência alvo configurável.
 
 ## Instalação
@@ -104,15 +111,19 @@ Abra o **multidesk** nos dois computadores. A janela abre em tamanho normal
 (não em tela cheia) e o topo mostra sempre os IPs deste computador — clique
 em um IP para copiá-lo.
 
-1. **No computador principal**, aba **Host**: confira o nome, copie a chave
-   compartilhada (📋) e clique em **Iniciar host**.
-2. **No notebook**, aba **Cliente**: informe o endereço do host (um dos IPs
-   do topo da tela do principal, com a porta, ex.: `192.168.0.10:24800`),
-   cole a chave, escolha os dispositivos de áudio e clique em **Conectar**.
+1. **No computador principal**, aba **Host**: clique em **Iniciar host**. Um
+   **código de 6 dígitos** aparece em destaque.
+2. **No notebook**, aba **Cliente**: o host aparece sozinho na lista "Hosts na
+   rede". Escolha-o, digite o código e clique em **Parear**. Pronto: o
+   notebook conecta e, das próximas vezes, conecta sozinho ao abrir — mesmo
+   que o IP do host mude.
 3. **No principal**, aba **Monitores**: arraste o cartão do notebook para a
    borda da tela do host onde ele fica fisicamente (esquerda, direita, acima
    ou abaixo). A mudança vale na hora, sem reiniciar o host.
-4. A aba **Logs** mostra conexões, foco e áudio em tempo real, com filtro por
+4. A aba **Configurações** tem o nome do computador e o início automático.
+   Portas, busca automática, endereço fixo do host e latência do áudio ficam
+   escondidos em **Avançado** — normalmente nada ali precisa mudar.
+5. A aba **Logs** mostra conexões, foco e áudio em tempo real, com filtro por
    nível e texto, e permite copiar ou salvar as linhas.
 
 As configurações são gravadas no mesmo `multidesk.toml` usado pela CLI.
@@ -122,12 +133,12 @@ As configurações são gravadas no mesmo `multidesk.toml` usado pela CLI.
 #### 1. No computador principal (servidor)
 
 ```bash
-multidesk init --role server --name desktop
+multidesk server
 ```
 
-O comando cria o arquivo de configuração e exibe a **chave compartilhada**.
-Edite o arquivo (`multidesk config-path` mostra onde ele está) para declarar
-em que borda o notebook fica:
+Na primeira vez a configuração é criada sozinha. O terminal mostra o
+**código de pareamento** (ex.: `509 195`). Declare em que borda o notebook
+fica editando o arquivo (`multidesk config-path` mostra onde ele está):
 
 ```toml
 [[server.neighbors]]
@@ -138,20 +149,12 @@ edge = "right"
 #### 2. No computador secundário (cliente)
 
 ```bash
-multidesk init --role client --name notebook --secret <chave-do-servidor>
+multidesk pair      # procura o host na rede e pede o código
+multidesk client    # conecta (das próximas vezes, só este comando)
 ```
 
-Ajuste `[client].server` com o IP do computador principal.
-
-#### 3. Inicie
-
-```bash
-# no principal
-multidesk server
-
-# no notebook
-multidesk client
-```
+Se a busca não encontrar o host (redes que bloqueiam broadcast), informe o IP:
+`multidesk pair --server 192.168.0.10`.
 
 Mova o cursor pela borda direita do desktop: ele aparece no notebook.
 Volte pela borda oposta para retornar. **Scroll Lock** devolve o foco ao
@@ -185,11 +188,12 @@ alto-falantes não afeta o loopback em muitos drivers) ou use fones.
 
 | Comando                                        | Descrição                                    |
 |------------------------------------------------|----------------------------------------------|
-| `multidesk init --role <server\|client>`       | Gera configuração comentada                  |
-| `multidesk server`                             | Inicia o servidor                            |
-| `multidesk client [--server host:porta]`       | Inicia o cliente                             |
+| `multidesk server`                             | Inicia o host e mostra o código de pareamento |
+| `multidesk pair [--server ip] [--code 123456]` | Pareia este computador com um host           |
+| `multidesk client [--server ip]`               | Conecta ao host pareado                      |
+| `multidesk hosts`                              | Lista os hosts encontrados na rede local     |
 | `multidesk devices`                            | Lista dispositivos de áudio                  |
-| `multidesk keygen`                             | Gera uma nova chave compartilhada            |
+| `multidesk init --role <server\|client>`       | Gera configuração comentada (opcional)       |
 | `multidesk config-path`                        | Mostra o caminho padrão da configuração      |
 
 Opções globais: `-c, --config <arquivo>` (ou `MULTIDESK_CONFIG`), `-v`/`-vv`
@@ -200,26 +204,30 @@ Um exemplo completo de configuração está em
 
 ## Rede e firewall
 
-Libere no computador principal:
-
-- TCP **24800** (controle) — entrada.
-- UDP **24801** (áudio) — entrada.
-
-No cliente, a porta UDP é escolhida automaticamente; permita o executável
-`multidesk` no firewall quando o sistema perguntar.
+Não há portas para configurar: o host prefere a TCP 24800 (ou a próxima livre)
+e a anuncia pela busca automática (UDP 24802); o áudio usa portas UDP
+automáticas. Os instaladores do Windows já liberam os programas no firewall;
+em outros casos, permita o `multidesk`/`multidesk-gui` em redes privadas
+quando o sistema perguntar. Para fixar portas, use **Configurações →
+Avançado** (ou `[server].listen`, `[audio].port` e `[network]` no arquivo).
 
 ## Segurança
 
-- Cada instalação usa uma chave aleatória de 256 bits gerada localmente.
+- O pareamento usa **SPAKE2**: o código de 6 dígitos nunca trafega na rede e
+  quem o observar não consegue testá-lo offline. Código errado encerra a
+  tentativa; após 3 erros o host gera outro código, e o código também muda
+  a cada pareamento concluído.
+- Ao parear, o host gera uma **chave aleatória de 256 bits só para aquele
+  dispositivo** e a grava dos dois lados. Esquecer um computador revoga só a
+  chave dele.
 - Em cada conexão as partes trocam nonces e derivam chaves de sessão
   (HKDF-SHA256) separadas por direção e por canal.
 - Todo o tráfego após o handshake é cifrado e autenticado com
   ChaCha20-Poly1305; quadros adulterados, reordenados ou repetidos são
   descartados.
-- Clientes só são aceitos se constarem em `[server.neighbors]`.
 
-Trate o arquivo de configuração como uma senha: quem tiver a chave pode
-controlar o teclado do cliente.
+Trate o arquivo de configuração como uma senha: ele guarda as chaves de
+pareamento.
 
 ## Limitações conhecidas
 

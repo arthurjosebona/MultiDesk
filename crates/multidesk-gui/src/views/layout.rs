@@ -84,8 +84,9 @@ struct Card {
 
 impl MultideskApp {
     pub(crate) fn layout_view(&mut self, ui: &mut Ui) {
-        for n in &self.config.server.neighbors {
-            self.layout.known.insert(n.name.clone());
+        let names = self.config.server.neighbors.iter().map(|n| &n.name);
+        for name in names.chain(self.config.server.paired.iter().map(|p| &p.name)) {
+            self.layout.known.insert(name.clone());
         }
         let connected: BTreeMap<String, ScreenSize> =
             self.controller.server_status.peers.iter().map(|(k, p)| (k.clone(), p.screen)).collect();
@@ -342,7 +343,7 @@ impl MultideskApp {
                 self.layout.new_name.clear();
             }
         });
-        theme::hint(ui, "Use exatamente o \"Nome deste computador\" configurado no cliente.");
+        theme::hint(ui, "Computadores pareados aparecem aqui sozinhos; use exatamente o nome do cliente.");
     }
 
     fn host_screen_form(&mut self, ui: &mut Ui) {
