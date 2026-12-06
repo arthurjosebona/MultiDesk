@@ -73,7 +73,7 @@ jobs:
         run: |
           $v = "${{ steps.version.outputs.version }}"
           & "$env:USERPROFILE\.dotnet\tools\wix.exe" build packaging/windows/multidesk.wxs `
-            -arch x64 -culture pt-BR `
+            -arch x64 -culture pt-BR -loc packaging/windows/firewall.pt-BR.wxl `
             -ext WixToolset.UI.wixext -ext WixToolset.Firewall.wixext `
             -d Version=$v -d RootDir="$PWD" `
             -o "dist/multidesk-$v-windows-x64.msi" 2>&1 | ForEach-Object {

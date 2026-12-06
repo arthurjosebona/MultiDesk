@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Textos em pt-BR para a extensão de Firewall do WiX, que não traz essa cultura. -->
+<WixLocalization Culture="pt-BR" Codepage="1252" xmlns="http://wixtoolset.org/schemas/v4/wxl">
+  <String Id="msierrFirewallCannotConnect" Value="Não foi possível conectar ao Firewall do Windows. ([2]   [3]   [4]   [5])" />
+  <String Id="WixSchedFirewallExceptionsInstall" Value="Configurando exceções do Firewall do Windows" />
+  <String Id="WixSchedFirewallExceptionsUninstall" Value="Configurando exceções do Firewall do Windows" />
+  <String Id="WixRollbackFirewallExceptionsInstall" Value="Revertendo exceções do Firewall do Windows" />
+  <String Id="WixExecFirewallExceptionsInstall" Value="Instalando exceções do Firewall do Windows" />
+  <String Id="WixRollbackFirewallExceptionsUninstall" Value="Revertendo exceções do Firewall do Windows" />
+  <String Id="WixExecFirewallExceptionsUninstall" Value="Removendo exceções do Firewall do Windows" />
+</WixLocalization>
