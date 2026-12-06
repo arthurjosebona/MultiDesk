@@ -68,6 +68,7 @@ jobs:
           Compress-Archive -Path $name -DestinationPath "dist/$name.zip"
 
       - name: Instalador MSI
+        id: msi
         shell: pwsh
         run: |
           $v = "${{ steps.version.outputs.version }}"
@@ -75,17 +76,26 @@ jobs:
             -arch x64 -culture pt-BR `
             -ext WixToolset.UI.wixext -ext WixToolset.Firewall.wixext `
             -d Version=$v -d RootDir="$PWD" `
-            -o "dist/multidesk-$v-windows-x64.msi"
+            -o "dist/multidesk-$v-windows-x64.msi" 2>&1 | ForEach-Object {
+              $line = "$_"; Write-Output $line
+              if ($line -match '(?i)\berror\b') { Write-Output "::error title=WiX::$line" }
+            }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Instalador EXE
+        id: exe
+        if: ${{ !cancelled() }}
         shell: pwsh
         run: |
           $v = "${{ steps.version.outputs.version }}"
-          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Qp "/DAppVersion=$v" "/DRootDir=$PWD" "/O$PWD\dist" packaging/windows/multidesk.iss
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Qp "/DAppVersion=$v" "/DRootDir=$PWD" "/O$PWD\dist" packaging/windows/multidesk.iss 2>&1 | ForEach-Object {
+            $line = "$_"; Write-Output $line
+            if ($line -match '(?i)\berror\b') { Write-Output "::error title=Inno Setup::$line" }
+          }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Teste de instalação silenciosa (MSI)
+        if: ${{ !cancelled() && steps.msi.outcome == 'success' }}
         shell: pwsh
         run: |
           $msi = Get-ChildItem dist/*.msi | Select-Object -First 1
@@ -97,6 +107,7 @@ jobs:
           if (Test-Path "$env:ProgramFiles\multidesk\multidesk.exe") { throw "desinstalação não removeu os arquivos" }
 
       - name: Teste de instalação silenciosa (EXE)
+        if: ${{ !cancelled() && steps.exe.outcome == 'success' }}
         shell: pwsh
         run: |
           $exe = Get-ChildItem dist/*-setup.exe | Select-Object -First 1
@@ -107,6 +118,7 @@ jobs:
           if ($p.ExitCode -ne 0) { exit $p.ExitCode }
 
       - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
         with:
           name: windows
           path: dist/*
