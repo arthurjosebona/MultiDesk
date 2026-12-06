@@ -6,9 +6,27 @@ e o projeto adota [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
 ## [Não lançado]
 
+## [0.1.1] - 2026-12-06
+
+Primeira versão de teste com pacotes binários.
+
+### Adicionado
+- Instalador Windows `.exe` (Inno Setup) com atalhos no Menu Iniciar, opção
+  de adicionar ao PATH e regra no Firewall do Windows.
+- Instalador Windows `.msi` (WiX) para instalação gerenciada/silenciosa.
+- Pacote portátil `.zip` para Windows com modo portátil (`portable.txt`).
+- Pacotes Linux `.deb`, `.rpm`, `.AppImage` e `.tar.gz`, com atalho
+  `.desktop` e ícone.
+- Ícone do aplicativo e informações de versão embutidos no executável.
+- Arquivo `SHA256SUMS.txt` em cada release.
+
+### Alterado
+- O manifesto do Windows passou a ser embutido via `winresource` (mantém o
+  modo "DPI aware" Per-Monitor V2).
+
 ## [0.1.0] - 2026-12-06
 
-Primeira versão de teste.
+Versão inicial do código (tag sem pacotes binários publicados).
 
 ### Adicionado
 - Compartilhamento de mouse e teclado entre computadores na rede local, com
@@ -24,5 +42,6 @@ Primeira versão de teste.
   `keygen` e `config-path`.
 - Binário Windows declarado como "DPI aware" (Per-Monitor V2).
 
-[Não lançado]: https://github.com/arthurjosebona/MultiDesk/compare/v0.1.0...HEAD
+[Não lançado]: https://github.com/arthurjosebona/MultiDesk/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/arthurjosebona/MultiDesk/releases/tag/v0.1.1
 [0.1.0]: https://github.com/arthurjosebona/MultiDesk/releases/tag/v0.1.0

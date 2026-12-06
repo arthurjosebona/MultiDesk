@@ -41,12 +41,27 @@ notebook, enquanto o som do notebook toca no mesmo fone.
 
 ## Instalação
 
-### Binários prontos
+### Downloads
 
-Baixe o pacote do seu sistema na página de
-[Releases](https://github.com/arthurjosebona/MultiDesk/releases), extraia e
-use o executável `multidesk` diretamente. Confira a integridade com o
-arquivo `SHA256SUMS.txt` publicado junto.
+Baixe na página de [Releases](https://github.com/arthurjosebona/MultiDesk/releases)
+o formato que preferir:
+
+| Sistema | Arquivo | Quando usar |
+|---|---|---|
+| Windows | `multidesk-<versão>-windows-x64-setup.exe` | Instalador tradicional: atalhos no Menu Iniciar, PATH e regra de firewall |
+| Windows | `multidesk-<versão>-windows-x64.msi` | Instalação gerenciada (GPO, Intune, `msiexec /qn`) |
+| Windows | `multidesk-<versão>-windows-x64-portable.zip` | Sem instalação; configuração fica na própria pasta (pendrive) |
+| Debian / Ubuntu / Mint | `multidesk_<versão>-1_amd64.deb` | `sudo apt install ./multidesk_*.deb` |
+| Fedora / RHEL / openSUSE | `multidesk-<versão>-1.x86_64.rpm` | `sudo dnf install ./multidesk-*.rpm` |
+| Qualquer Linux | `multidesk-<versão>-x86_64.AppImage` | Arquivo único: `chmod +x` e execute |
+| Qualquer Linux | `multidesk-<versão>-linux-x64.tar.gz` | Binário puro para instalar manualmente |
+
+Confira a integridade com `SHA256SUMS.txt`. O executável do Windows não é
+assinado digitalmente, então o SmartScreen pode exibir um aviso: clique em
+"Mais informações" → "Executar assim mesmo".
+
+**Modo portátil (Windows):** se existir `portable.txt` (ou `multidesk.toml`)
+ao lado do `multidesk.exe`, a configuração é lida e gravada nessa pasta.
 
 ### Compilando a partir do código
 

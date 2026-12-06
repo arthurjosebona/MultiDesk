@@ -1,79 +1,179 @@
 name: Release
 
+# - Tag `vX.Y.Z`: gera todos os pacotes e publica a release.
+# - Push na main que altere o empacotamento: gera os pacotes como artefatos
+#   (sem publicar), para validar instaladores antes de criar a tag.
 on:
   push:
     tags: ["v*"]
+    branches: [main]
+    paths:
+      - "packaging/**"
+      - ".github/workflows/release.yml"
+      - "crates/multidesk-cli/Cargo.toml"
+      - "crates/multidesk-cli/build.rs"
   workflow_dispatch:
-    inputs:
-      tag:
-        description: "Tag existente a publicar (ex.: v0.1.0)"
-        required: true
 
 permissions:
   contents: write
 
 env:
   CARGO_TERM_COLOR: always
-  TAG: ${{ github.event.inputs.tag || github.ref_name }}
+  WIX_VERSION: "5.0.2"
 
 jobs:
-  build:
-    name: build (${{ matrix.target }})
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: windows-latest
-            target: x86_64-pc-windows-msvc
-          - os: ubuntu-latest
-            target: x86_64-unknown-linux-gnu
-    runs-on: ${{ matrix.os }}
+  windows:
+    name: Windows (portable, msi, exe)
+    runs-on: windows-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ env.TAG }}
       - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.target }}
       - uses: Swatinem/rust-cache@v2
-      - name: Dependências do sistema (Linux)
-        if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y pkg-config libasound2-dev libx11-dev libxtst-dev libxi-dev
+
+      - name: Versão
+        id: version
+        shell: bash
+        run: |
+          v=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          if [[ "$GITHUB_REF" == refs/tags/v* && "${GITHUB_REF_NAME#v}" != "$v" ]]; then
+            echo "::error::a tag $GITHUB_REF_NAME não corresponde à versão $v do Cargo.toml"
+            exit 1
+          fi
+
       - name: Build
-        run: cargo build --release --locked --target ${{ matrix.target }}
-      - name: Empacotar (Windows)
-        if: runner.os == 'Windows'
+        run: cargo build --release --locked
+
+      - name: Ferramentas de empacotamento
         shell: pwsh
         run: |
-          $name = "multidesk-$env:TAG-${{ matrix.target }}"
-          New-Item -ItemType Directory -Force $name | Out-Null
-          Copy-Item target/${{ matrix.target }}/release/multidesk.exe $name/
-          Copy-Item README.md, LICENSE, CHANGELOG.md, config/multidesk.example.toml $name/
-          Compress-Archive -Path $name -DestinationPath "$name.zip"
-      - name: Empacotar (Linux)
-        if: runner.os == 'Linux'
+          dotnet tool install --global wix --version $env:WIX_VERSION
+          $wix = "$env:USERPROFILE\.dotnet\tools\wix.exe"
+          & $wix extension add -g "WixToolset.UI.wixext/$env:WIX_VERSION"
+          & $wix extension add -g "WixToolset.Firewall.wixext/$env:WIX_VERSION"
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup -y --no-progress
+          }
+
+      - name: Portátil (.zip)
+        shell: pwsh
         run: |
-          name="multidesk-${TAG}-${{ matrix.target }}"
-          mkdir -p "$name"
-          cp target/${{ matrix.target }}/release/multidesk "$name/"
-          cp README.md LICENSE CHANGELOG.md config/multidesk.example.toml "$name/"
-          tar czf "$name.tar.gz" "$name"
+          $v = "${{ steps.version.outputs.version }}"
+          $name = "multidesk-$v-windows-x64-portable"
+          New-Item -ItemType Directory -Force dist, $name | Out-Null
+          Copy-Item target/release/multidesk.exe, README.md, CHANGELOG.md, config/multidesk.example.toml, packaging/windows/portable.txt $name/
+          Copy-Item LICENSE "$name/LICENSE.txt"
+          Compress-Archive -Path $name -DestinationPath "dist/$name.zip"
+
+      - name: Instalador MSI
+        shell: pwsh
+        run: |
+          $v = "${{ steps.version.outputs.version }}"
+          & "$env:USERPROFILE\.dotnet\tools\wix.exe" build packaging/windows/multidesk.wxs `
+            -arch x64 -culture pt-BR `
+            -ext WixToolset.UI.wixext -ext WixToolset.Firewall.wixext `
+            -d Version=$v -d RootDir="$PWD" `
+            -o "dist/multidesk-$v-windows-x64.msi"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Instalador EXE
+        shell: pwsh
+        run: |
+          $v = "${{ steps.version.outputs.version }}"
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Qp "/DAppVersion=$v" "/DRootDir=$PWD" "/O$PWD\dist" packaging/windows/multidesk.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Teste de instalação silenciosa (MSI)
+        shell: pwsh
+        run: |
+          $msi = Get-ChildItem dist/*.msi | Select-Object -First 1
+          $p = Start-Process msiexec.exe -ArgumentList "/i `"$($msi.FullName)`" /qn /l*v msi.log" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Get-Content msi.log -Tail 50; exit $p.ExitCode }
+          & "$env:ProgramFiles\multidesk\multidesk.exe" --version
+          $p = Start-Process msiexec.exe -ArgumentList "/x `"$($msi.FullName)`" /qn" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { exit $p.ExitCode }
+          if (Test-Path "$env:ProgramFiles\multidesk\multidesk.exe") { throw "desinstalação não removeu os arquivos" }
+
+      - name: Teste de instalação silenciosa (EXE)
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem dist/*-setup.exe | Select-Object -First 1
+          $p = Start-Process $exe.FullName -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=setup.log" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Get-Content setup.log -Tail 50; exit $p.ExitCode }
+          & "$env:ProgramFiles\multidesk\multidesk.exe" --version
+          $p = Start-Process "$env:ProgramFiles\multidesk\unins000.exe" -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { exit $p.ExitCode }
+
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.target }}
-          path: |
-            multidesk-*.zip
-            multidesk-*.tar.gz
+          name: windows
+          path: dist/*
+
+  linux:
+    name: Linux (tar.gz, deb, rpm, AppImage)
+    # 22.04 (glibc 2.35) mantém os binários compatíveis com distribuições mais antigas.
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deb,cargo-generate-rpm
+
+      - name: Dependências do sistema
+        run: sudo apt-get update && sudo apt-get install -y pkg-config libasound2-dev libx11-dev libxtst-dev libxi-dev desktop-file-utils
+
+      - name: Versão
+        id: version
+        run: echo "version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)" >> "$GITHUB_OUTPUT"
+
+      - name: Build
+        run: cargo build --release --locked
+
+      - name: Validar arquivo .desktop
+        run: desktop-file-validate packaging/linux/multidesk.desktop packaging/linux/appimage/multidesk.desktop
+
+      - name: Arquivo (.tar.gz)
+        run: |
+          v=${{ steps.version.outputs.version }}
+          name="multidesk-$v-linux-x64"
+          mkdir -p dist "$name"
+          cp target/release/multidesk README.md CHANGELOG.md LICENSE config/multidesk.example.toml "$name/"
+          tar czf "dist/$name.tar.gz" "$name"
+
+      - name: Pacote Debian/Ubuntu (.deb)
+        run: cargo deb -p multidesk-cli --no-build -o dist/
+
+      - name: Pacote Fedora/openSUSE (.rpm)
+        run: cargo generate-rpm -p crates/multidesk-cli -o dist/
+
+      - name: AppImage
+        run: packaging/linux/build-appimage.sh ${{ steps.version.outputs.version }} dist
+
+      - name: Teste do pacote .deb
+        run: |
+          sudo apt-get install -y ./dist/*.deb
+          multidesk --version
+          sudo apt-get remove -y multidesk
+
+      - name: Teste do AppImage
+        run: APPIMAGE_EXTRACT_AND_RUN=1 ./dist/*.AppImage --version
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: dist/*
 
   publish:
-    needs: build
-    # Publica mesmo se um dos alvos falhar, com os pacotes que ficaram prontos.
-    if: ${{ !cancelled() }}
+    name: Publicar release
+    needs: [windows, linux]
+    if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ env.TAG }}
       - uses: actions/download-artifact@v4
         with:
           path: dist
@@ -82,10 +182,9 @@ jobs:
         run: cd dist && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
       - uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ env.TAG }}
-          name: multidesk ${{ env.TAG }}
-          body_path: docs/releases/${{ env.TAG }}.md
+          name: multidesk ${{ github.ref_name }}
+          body_path: docs/releases/${{ github.ref_name }}.md
           # Versões 0.x e tags com sufixo (-alpha, -rc...) são pré-lançamentos.
-          prerelease: ${{ startsWith(env.TAG, 'v0.') || contains(env.TAG, '-') }}
+          prerelease: ${{ startsWith(github.ref_name, 'v0.') || contains(github.ref_name, '-') }}
           files: dist/*
           fail_on_unmatched_files: true

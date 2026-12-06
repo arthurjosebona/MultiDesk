@@ -126,10 +126,24 @@ fn init_tracing(verbose: u8) {
     tracing_subscriber::fmt().with_env_filter(filter).with_target(false).init();
 }
 
+/// Arquivo que, ao lado do executável, ativa o modo portátil.
+const PORTABLE_MARKER: &str = "portable.txt";
+const CONFIG_FILE: &str = "multidesk.toml";
+
+/// Caminho padrão da configuração.
+///
+/// No modo portátil (arquivo `portable.txt` ou `multidesk.toml` ao lado do
+/// executável) a configuração fica na pasta do próprio executável. Caso
+/// contrário, no diretório de configuração do usuário.
 fn default_config_path() -> Result<PathBuf> {
+    if let Some(dir) = std::env::current_exe().ok().as_deref().and_then(Path::parent) {
+        if dir.join(PORTABLE_MARKER).is_file() || dir.join(CONFIG_FILE).is_file() {
+            return Ok(dir.join(CONFIG_FILE));
+        }
+    }
     let dirs = directories::ProjectDirs::from("", "", "multidesk")
         .context("não foi possível determinar o diretório de configuração do usuário")?;
-    Ok(dirs.config_dir().join("multidesk.toml"))
+    Ok(dirs.config_dir().join(CONFIG_FILE))
 }
 
 fn load(path: &Path) -> Result<Config> {

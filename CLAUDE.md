@@ -43,9 +43,18 @@ em Windows e Ubuntu. Deixe os três passando antes de concluir qualquer tarefa.
 1. Atualize `version` em `[workspace.package]` no `Cargo.toml` e rode `cargo build` (atualiza o `Cargo.lock`).
 2. Registre as mudanças no `CHANGELOG.md` e crie `docs/releases/vX.Y.Z.md` (corpo da release).
 3. Faça commit, crie a tag anotada `vX.Y.Z` e envie: `git push origin main --follow-tags`.
-4. O workflow `.github/workflows/release.yml` compila Windows e Linux, gera
-   `SHA256SUMS.txt` e publica a release. Versões `0.x` e tags com sufixo
+4. O workflow `.github/workflows/release.yml` gera e testa os pacotes —
+   Windows: `setup.exe` (Inno Setup), `.msi` (WiX 5) e `portable.zip`; Linux:
+   `.deb` (cargo-deb), `.rpm` (cargo-generate-rpm), `.AppImage` e `.tar.gz` —
+   e publica a release com `SHA256SUMS.txt`. Versões `0.x` e tags com sufixo
    (`-rc.1`) saem como pré-lançamento.
+5. Mudanças em `packaging/` enviadas à `main` disparam o mesmo workflow sem
+   publicar: confira os artefatos antes de criar a tag.
+
+Arquivos de empacotamento ficam em `packaging/` (ícones gerados por
+`packaging/assets/generate_icons.py`). Metadados de `.deb`/`.rpm` estão em
+`crates/multidesk-cli/Cargo.toml`. Nunca altere o `UpgradeCode` do MSI nem o
+`AppId` do Inno Setup: eles identificam o produto para atualizações.
 
 ## Organização do código
 

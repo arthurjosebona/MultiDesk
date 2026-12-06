@@ -11,21 +11,20 @@ members = [
 default-members = ["crates/multidesk-cli"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 rust-version = "1.80"
 license = "MIT"
 repository = "https://github.com/arthurjosebona/MultiDesk"
-homepage = "https://github.com/arthurjosebona/MultiDesk"
 authors = ["multidesk contributors"]
 
 [workspace.dependencies]
 # Crates internos
-multidesk-core = { path = "crates/multidesk-core", version = "0.1.0" }
-multidesk-input = { path = "crates/multidesk-input", version = "0.1.0" }
-multidesk-audio = { path = "crates/multidesk-audio", version = "0.1.0" }
-multidesk-daemon = { path = "crates/multidesk-daemon", version = "0.1.0" }
-multidesk-client = { path = "crates/multidesk-client", version = "0.1.0" }
+multidesk-core = { path = "crates/multidesk-core", version = "0.1.1" }
+multidesk-input = { path = "crates/multidesk-input", version = "0.1.1" }
+multidesk-audio = { path = "crates/multidesk-audio", version = "0.1.1" }
+multidesk-daemon = { path = "crates/multidesk-daemon", version = "0.1.1" }
+multidesk-client = { path = "crates/multidesk-client", version = "0.1.1" }
 
 # Runtime assíncrono e rede
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "sync", "time", "signal"] }

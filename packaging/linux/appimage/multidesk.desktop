@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=multidesk
+Comment=Compartilhe mouse, teclado e áudio entre computadores da rede local
+Exec=multidesk
+Icon=multidesk
+Terminal=true
+Categories=Utility;Network;

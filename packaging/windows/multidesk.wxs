@@ -1,0 +1,98 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Instalador MSI do multidesk (WiX Toolset v5).
+
+  Build (a partir da raiz do repositório, após `cargo build --release`):
+    wix build packaging/windows/multidesk.wxs -arch x64 -culture pt-BR ^
+      -ext WixToolset.UI.wixext -ext WixToolset.Firewall.wixext ^
+      -d Version=0.1.1 -d RootDir=. -o dist/multidesk.msi
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui"
+     xmlns:fw="http://wixtoolset.org/schemas/v4/wxs/firewall">
+
+  <Package Name="multidesk"
+           Manufacturer="multidesk contributors"
+           Version="$(var.Version)"
+           UpgradeCode="dbf1e965-c795-44e6-90d6-76819263671b"
+           Language="1046"
+           Codepage="1252"
+           Scope="perMachine"
+           Compressed="yes">
+
+    <SummaryInformation Description="multidesk — compartilhamento de mouse, teclado e áudio" />
+
+    <MajorUpgrade DowngradeErrorMessage="Uma versão mais nova do [ProductName] já está instalada." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <Icon Id="multidesk.ico" SourceFile="$(var.RootDir)\packaging\assets\multidesk.ico" />
+    <Property Id="ARPPRODUCTICON" Value="multidesk.ico" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/arthurjosebona/MultiDesk" />
+    <Property Id="ARPHELPLINK" Value="https://github.com/arthurjosebona/MultiDesk/issues" />
+
+    <WixVariable Id="WixUILicenseRtf" Value="$(var.RootDir)\packaging\windows\License.rtf" />
+    <ui:WixUI Id="WixUI_InstallDir" InstallDirectory="INSTALLFOLDER" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="multidesk" />
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="AppMenuFolder" Name="multidesk" />
+    </StandardDirectory>
+
+    <ComponentGroup Id="AppFiles" Directory="INSTALLFOLDER">
+      <Component Id="MainExecutable">
+        <File Id="MultideskExe" Source="$(var.RootDir)\target\release\multidesk.exe" KeyPath="yes">
+          <fw:FirewallException Id="MultideskFirewall" Name="multidesk" Scope="any" />
+        </File>
+        <!-- Adiciona a pasta de instalação ao PATH do sistema (removido na desinstalação). -->
+        <Environment Id="PathEntry" Name="PATH" Value="[INSTALLFOLDER]" Permanent="no"
+                     Part="last" Action="set" System="yes" />
+      </Component>
+      <Component Id="Readme">
+        <File Source="$(var.RootDir)\README.md" />
+      </Component>
+      <Component Id="License">
+        <File Source="$(var.RootDir)\LICENSE" Name="LICENSE.txt" />
+      </Component>
+      <Component Id="Changelog">
+        <File Source="$(var.RootDir)\CHANGELOG.md" />
+      </Component>
+      <Component Id="ExampleConfig">
+        <File Source="$(var.RootDir)\config\multidesk.example.toml" />
+      </Component>
+    </ComponentGroup>
+
+    <!-- O multidesk é uma ferramenta de terminal: os atalhos abrem um console
+         que permanece aberto para exibir logs e mensagens de erro. -->
+    <ComponentGroup Id="StartMenu" Directory="AppMenuFolder">
+      <Component Id="StartMenuShortcuts">
+        <Shortcut Id="ServerShortcut" Name="multidesk - Servidor"
+                  Description="Inicia o multidesk no computador principal"
+                  Target="[System64Folder]cmd.exe"
+                  Arguments='/k ""[INSTALLFOLDER]multidesk.exe" server"'
+                  WorkingDirectory="INSTALLFOLDER" Icon="multidesk.ico" />
+        <Shortcut Id="ClientShortcut" Name="multidesk - Cliente"
+                  Description="Inicia o multidesk no computador secundário"
+                  Target="[System64Folder]cmd.exe"
+                  Arguments='/k ""[INSTALLFOLDER]multidesk.exe" client"'
+                  WorkingDirectory="INSTALLFOLDER" Icon="multidesk.ico" />
+        <Shortcut Id="DevicesShortcut" Name="multidesk - Dispositivos de áudio"
+                  Description="Lista os dispositivos de áudio disponíveis"
+                  Target="[System64Folder]cmd.exe"
+                  Arguments='/k ""[INSTALLFOLDER]multidesk.exe" devices"'
+                  WorkingDirectory="INSTALLFOLDER" Icon="multidesk.ico" />
+        <Shortcut Id="ReadmeShortcut" Name="Leia-me"
+                  Target="[INSTALLFOLDER]README.md" WorkingDirectory="INSTALLFOLDER" />
+        <RemoveFolder Id="RemoveAppMenuFolder" On="uninstall" />
+        <RegistryValue Root="HKMU" Key="Software\multidesk" Name="StartMenuShortcuts"
+                       Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
+
+    <Feature Id="Main" Title="multidesk" Level="1">
+      <ComponentGroupRef Id="AppFiles" />
+      <ComponentGroupRef Id="StartMenu" />
+    </Feature>
+  </Package>
+</Wix>

@@ -6,6 +6,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
+repository.workspace = true
 
 [[bin]]
 name = "multidesk"
@@ -32,4 +33,43 @@ directories.workspace = true
 workspace = true
 
 [target.'cfg(windows)'.build-dependencies]
-embed-manifest = "1.4"
+winresource = "0.1"
+
+# ---------------------------------------------------------------------------
+# Empacotamento Linux (usado pelo workflow de release)
+# ---------------------------------------------------------------------------
+
+[package.metadata.deb]
+name = "multidesk"
+maintainer = "multidesk contributors <https://github.com/arthurjosebona/MultiDesk>"
+copyright = "2026, multidesk contributors"
+license-file = ["../../LICENSE", "0"]
+extended-description = """\
+Compartilha mouse e teclado entre computadores da mesma rede local e \
+encaminha áudio em tempo real nos dois sentidos, com tráfego cifrado."""
+section = "utils"
+priority = "optional"
+depends = "$auto"
+assets = [
+    ["target/release/multidesk", "usr/bin/", "755"],
+    ["../../README.md", "usr/share/doc/multidesk/README.md", "644"],
+    ["../../CHANGELOG.md", "usr/share/doc/multidesk/CHANGELOG.md", "644"],
+    ["../../config/multidesk.example.toml", "usr/share/doc/multidesk/multidesk.example.toml", "644"],
+    ["../../packaging/linux/multidesk.desktop", "usr/share/applications/multidesk.desktop", "644"],
+    ["../../packaging/assets/multidesk-256.png", "usr/share/icons/hicolor/256x256/apps/multidesk.png", "644"],
+]
+
+[package.metadata.generate-rpm]
+name = "multidesk"
+summary = "Compartilhamento de mouse, teclado e áudio na rede local"
+license = "MIT"
+url = "https://github.com/arthurjosebona/MultiDesk"
+assets = [
+    { source = "target/release/multidesk", dest = "/usr/bin/multidesk", mode = "755" },
+    { source = "../../README.md", dest = "/usr/share/doc/multidesk/README.md", mode = "644", doc = true },
+    { source = "../../CHANGELOG.md", dest = "/usr/share/doc/multidesk/CHANGELOG.md", mode = "644", doc = true },
+    { source = "../../LICENSE", dest = "/usr/share/licenses/multidesk/LICENSE", mode = "644" },
+    { source = "../../config/multidesk.example.toml", dest = "/usr/share/doc/multidesk/multidesk.example.toml", mode = "644", doc = true },
+    { source = "../../packaging/linux/multidesk.desktop", dest = "/usr/share/applications/multidesk.desktop", mode = "644" },
+    { source = "../../packaging/assets/multidesk-256.png", dest = "/usr/share/icons/hicolor/256x256/apps/multidesk.png", mode = "644" },
+]

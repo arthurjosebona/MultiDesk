@@ -1,0 +1,13 @@
+multidesk — modo portátil
+=========================
+
+A presença deste arquivo ao lado do multidesk.exe ativa o modo portátil:
+a configuração é lida e gravada em "multidesk.toml" nesta mesma pasta, em
+vez de %APPDATA%\multidesk. Assim a pasta pode ser levada em um pendrive.
+
+Primeiros passos:
+  multidesk init --role server      (computador principal)
+  multidesk init --role client --secret <chave>   (computador secundário)
+  multidesk server  |  multidesk client
+
+Apague este arquivo para voltar a usar a configuração do perfil do usuário.
