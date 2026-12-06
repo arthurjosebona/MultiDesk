@@ -81,6 +81,8 @@ jobs:
               if ($line -match '(?i)\berror\b') { Write-Output "::error title=WiX::$line" }
             }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # Símbolos de depuração do WiX não fazem parte da release.
+          Remove-Item dist/*.wixpdb -ErrorAction SilentlyContinue
 
       - name: Instalador EXE
         id: exe
