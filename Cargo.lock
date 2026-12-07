@@ -2343,7 +2343,7 @@ dependencies = [
 
 [[package]]
 name = "multidesk-audio"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "cpal",
  "multidesk-core",
@@ -2354,7 +2354,7 @@ dependencies = [
 
 [[package]]
 name = "multidesk-cli"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -2371,7 +2371,7 @@ dependencies = [
 
 [[package]]
 name = "multidesk-client"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "anyhow",
  "if-addrs",
@@ -2384,7 +2384,7 @@ dependencies = [
 
 [[package]]
 name = "multidesk-core"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "bytes",
  "chacha20poly1305",
@@ -2406,7 +2406,7 @@ dependencies = [
 
 [[package]]
 name = "multidesk-daemon"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "anyhow",
  "multidesk-audio",
@@ -2419,7 +2419,7 @@ dependencies = [
 
 [[package]]
 name = "multidesk-gui"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "anyhow",
  "chrono",
@@ -2441,7 +2441,7 @@ dependencies = [
 
 [[package]]
 name = "multidesk-input"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "multidesk-core",
  "rdev",

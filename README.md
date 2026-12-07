@@ -166,23 +166,28 @@ O objetivo é: o Discord do notebook ouvir o microfone do headset (ligado ao
 desktop) e o som do notebook tocar nesse mesmo headset.
 
 1. **No notebook, instale um cabo de áudio virtual**, por exemplo o
-   VB-Audio Virtual Cable no Windows. No Linux, crie um sink nulo:
+   [VB-Audio Virtual Cable](https://vb-audio.com/Cable/) no Windows. No
+   Linux, crie um sink nulo:
    `pactl load-module module-null-sink sink_name=multidesk`.
-2. **Liste os dispositivos** com `multidesk devices` em cada computador.
-3. **No notebook**, configure:
-   ```toml
-   [audio]
-   capture = "loopback"        # som do notebook → fone do desktop
-   playback = "CABLE Input"    # microfone do desktop → cabo virtual
-   ```
-4. **No Discord do notebook**, selecione `CABLE Output` como microfone.
-   Mantenha a saída do Discord no dispositivo padrão do notebook; o
-   loopback a enviará para o fone do desktop.
-5. **No desktop**, `capture` é o microfone do headset e `playback` o fone
-   (o padrão `"default"` costuma bastar).
+2. **Pronto do lado do multidesk**: no notebook, a aba **Cliente** já vem com
+   "Som enviado ao host" = **Som do sistema** e "Microfone do host toca em" =
+   **Automático: cabo virtual**. O microfone do desktop vai para o cabo — e
+   não para os alto-falantes do notebook. Sem cabo instalado, ele não é
+   reproduzido no notebook (a tela avisa).
+3. **No Discord do notebook**, selecione `CABLE Output` como microfone.
+   Mantenha a saída do Discord no dispositivo padrão do notebook: o som do
+   sistema é enviado ao fone do desktop.
+4. **No desktop**, aba **Host**: "Microfone" é o microfone do headset e "Fone"
+   onde se ouve o notebook (o padrão do sistema costuma bastar).
 
-Dica: se ouvir eco, desative a saída de som local do notebook (mute nos
-alto-falantes não afeta o loopback em muitos drivers) ou use fones.
+Host e cliente têm dispositivos próprios na configuração (`capture`/`playback`
+para o host, `client_capture`/`client_playback` para o cliente), então o mesmo
+computador pode alternar de papel sem reconfigurar o áudio. `"none"` desliga
+uma direção.
+
+Dica: o som do sistema enviado ao desktop também toca nos alto-falantes do
+notebook. Se incomodar, abaixe o volume deles: em muitos drivers o loopback
+continua capturando mesmo com volume baixo (o mudo pode silenciar a captura).
 
 ## Referência da CLI
 

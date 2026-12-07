@@ -58,10 +58,15 @@ discovery_port = 24802   # UDP; igual em todos os computadores
 # ---------------------------------------------------------------------------
 # Áudio (ambos os papéis)
 # ---------------------------------------------------------------------------
+# Valores: "default" | "auto" | "none" | "loopback" | "loopback:<saída>" |
+# parte do nome do dispositivo (veja `multidesk devices`).
 [audio]
 enabled = true
-port = 0                 # UDP; 0 = automática
-# "default" | "loopback" | "loopback:<saída>" | parte do nome do dispositivo
-capture = "default"
-playback = "default"
+port = 0                       # UDP; 0 = automática
 target_latency_ms = 40
+# Quando este computador é o HOST:
+capture = "default"            # microfone do headset, enviado ao cliente
+playback = "default"           # fone onde se ouve o som do cliente
+# Quando este computador é o CLIENTE:
+client_capture = "loopback"    # som do sistema, enviado ao fone do host
+client_playback = "auto"       # microfone do host: cabo virtual se houver; "none" = não tocar

@@ -6,6 +6,25 @@ e o projeto adota [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
 ## [Não lançado]
 
+## [0.3.1] - 2026-12-06
+
+### Corrigido
+- **Som do notebook não chegava ao fone do host**: os dispositivos de áudio
+  eram os mesmos para host e cliente, então o cliente enviava o próprio
+  microfone em vez do som do sistema. O cliente agora tem dispositivos
+  próprios (`client_capture`, padrão `"loopback"` no Windows, e
+  `client_playback`).
+- **Microfone do host saindo nos alto-falantes do notebook**: por padrão
+  (`client_playback = "auto"`) ele toca em um cabo de áudio virtual
+  (VB-Audio CABLE, VoiceMeeter, VAC…) para virar o microfone do Discord;
+  sem cabo, não é reproduzido e a interface explica como instalar um.
+
+### Adicionado
+- Seletores de dispositivo `"auto"` (cabo virtual) e `"none"` (desliga a
+  direção), também disponíveis na interface.
+- Log informa quando o áudio do par começa a chegar e quantos quadros foram
+  recebidos, perdidos ou descartados.
+
 ## [0.3.0] - 2026-12-06
 
 ### Adicionado
@@ -95,7 +114,8 @@ Versão inicial do código (tag sem pacotes binários publicados).
   `keygen` e `config-path`.
 - Binário Windows declarado como "DPI aware" (Per-Monitor V2).
 
-[Não lançado]: https://github.com/arthurjosebona/MultiDesk/compare/v0.3.0...HEAD
+[Não lançado]: https://github.com/arthurjosebona/MultiDesk/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/arthurjosebona/MultiDesk/releases/tag/v0.3.1
 [0.3.0]: https://github.com/arthurjosebona/MultiDesk/releases/tag/v0.3.0
 [0.2.0]: https://github.com/arthurjosebona/MultiDesk/releases/tag/v0.2.0
 [0.1.1]: https://github.com/arthurjosebona/MultiDesk/releases/tag/v0.1.1

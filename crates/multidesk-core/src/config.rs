@@ -163,12 +163,19 @@ pub struct AudioConfig {
     /// Porta UDP local para o fluxo de áudio (0 = escolhida pelo sistema).
     #[serde(default = "default_audio_port")]
     pub port: u16,
-    /// Dispositivo capturado e enviado ao par (ver [`DeviceSelector`]).
+    /// Host: dispositivo enviado ao cliente — o microfone (ver [`DeviceSelector`]).
     #[serde(default = "default_device")]
     pub capture: String,
-    /// Dispositivo onde o áudio recebido do par é reproduzido.
+    /// Host: onde o áudio do cliente é reproduzido — o fone.
     #[serde(default = "default_device")]
     pub playback: String,
+    /// Cliente: dispositivo enviado ao host — normalmente o som do sistema.
+    #[serde(default = "default_client_capture")]
+    pub client_capture: String,
+    /// Cliente: onde o microfone do host é reproduzido. `"auto"` usa um cabo
+    /// virtual (microfone do Discord) se houver e, se não, não reproduz.
+    #[serde(default = "default_client_playback")]
+    pub client_playback: String,
     /// Latência alvo do jitter buffer, em milissegundos.
     #[serde(default = "default_latency")]
     pub target_latency_ms: u32,
@@ -181,6 +188,8 @@ impl Default for AudioConfig {
             port: DEFAULT_AUDIO_PORT,
             capture: default_device(),
             playback: default_device(),
+            client_capture: default_client_capture(),
+            client_playback: default_client_playback(),
             target_latency_ms: default_latency(),
         }
     }
@@ -203,6 +212,12 @@ fn default_discovery_port() -> u16 {
 }
 fn default_device() -> String {
     "default".into()
+}
+fn default_client_capture() -> String {
+    if cfg!(windows) { "loopback" } else { "default" }.into()
+}
+fn default_client_playback() -> String {
+    "auto".into()
 }
 fn default_latency() -> u32 {
     40
@@ -247,8 +262,14 @@ impl Config {
         if !(10..=500).contains(&self.audio.target_latency_ms) {
             return Err(Error::Config("`target_latency_ms` deve estar entre 10 e 500".into()));
         }
-        self.audio.capture.parse::<DeviceSelector>()?;
-        self.audio.playback.parse::<DeviceSelector>()?;
+        for device in [
+            &self.audio.capture,
+            &self.audio.playback,
+            &self.audio.client_capture,
+            &self.audio.client_playback,
+        ] {
+            device.parse::<DeviceSelector>()?;
+        }
         Ok(())
     }
 
@@ -356,10 +377,12 @@ target_latency_ms = 40
 enabled = true
 # Áudio do sistema deste computador enviado ao fone do principal.
 # "loopback" captura a saída padrão (Windows/WASAPI).
-capture = "loopback"
-# Microfone do principal reproduzido aqui. Aponte para um cabo virtual
-# (ex.: "CABLE Input" do VB-Audio) e selecione-o como microfone no Discord.
-playback = "default"
+client_capture = "loopback"
+# Microfone do principal reproduzido aqui. "auto" usa um cabo virtual
+# (ex.: "CABLE Input" do VB-Audio) se houver; no Discord, escolha
+# "CABLE Output" como microfone. "none" não reproduz; "default" toca nos
+# alto-falantes.
+client_playback = "auto"
 target_latency_ms = 40
 "#
             ),
@@ -393,6 +416,10 @@ pub enum TemplateRole {
 /// Seleção de dispositivo de áudio a partir do texto da configuração.
 ///
 /// - `"default"`: dispositivo padrão do sistema.
+/// - `"auto"`: na reprodução, o primeiro cabo de áudio virtual encontrado
+///   (ver [`virtual_cable`]); sem cabo, nada é reproduzido. Na captura,
+///   equivale a `"default"`.
+/// - `"none"`: não usar esta direção do áudio.
 /// - `"loopback"` ou `"loopback:<nome>"`: captura do que está tocando em uma
 ///   saída (suportado nativamente no Windows via WASAPI).
 /// - qualquer outro texto: primeiro dispositivo cujo nome contém o texto
@@ -400,6 +427,8 @@ pub enum TemplateRole {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DeviceSelector {
     Default,
+    Auto,
+    None,
     Named(String),
     Loopback(Option<String>),
 }
@@ -415,6 +444,12 @@ impl FromStr for DeviceSelector {
         if s.eq_ignore_ascii_case("default") {
             return Ok(Self::Default);
         }
+        if s.eq_ignore_ascii_case("auto") {
+            return Ok(Self::Auto);
+        }
+        if s.eq_ignore_ascii_case("none") {
+            return Ok(Self::None);
+        }
         if s.eq_ignore_ascii_case("loopback") {
             return Ok(Self::Loopback(None));
         }
@@ -426,9 +461,60 @@ impl FromStr for DeviceSelector {
     }
 }
 
+/// Trechos de nome que identificam saídas de cabos de áudio virtuais, em
+/// ordem de preferência. Tocar o microfone do host nelas faz o som aparecer
+/// como microfone para outros programas (ex.: "CABLE Output" no Discord).
+const VIRTUAL_CABLES: &[&str] = &[
+    "cable input",   // VB-Audio Virtual Cable
+    "cable-a input", // VB-Audio Cable A/B
+    "cable-b input",
+    "voicemeeter input", // VoiceMeeter
+    "voicemeeter aux input",
+    "virtual audio cable", // VAC (Muzychenko)
+    "line 1",
+    "multidesk", // sink nulo criado no Linux (`module-null-sink sink_name=multidesk`)
+];
+
+/// Escolhe, entre os nomes das saídas de áudio, o cabo virtual a usar.
+pub fn virtual_cable<'a>(outputs: impl IntoIterator<Item = &'a str>) -> Option<&'a str> {
+    let outputs: Vec<&str> = outputs.into_iter().collect();
+    VIRTUAL_CABLES
+        .iter()
+        .find_map(|needle| outputs.iter().find(|name| name.to_lowercase().contains(needle)).copied())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn device_selectors_parse() {
+        assert_eq!("AUTO".parse::<DeviceSelector>().unwrap(), DeviceSelector::Auto);
+        assert_eq!(" none ".parse::<DeviceSelector>().unwrap(), DeviceSelector::None);
+        assert_eq!("Fone".parse::<DeviceSelector>().unwrap(), DeviceSelector::Named("Fone".into()));
+    }
+
+    #[test]
+    fn virtual_cable_prefers_vb_cable_and_ignores_real_devices() {
+        let outputs = [
+            "Alto-falantes (Realtek(R) Audio)",
+            "Voicemeeter Input (VB-Audio)",
+            "CABLE Input (VB-Audio Virtual Cable)",
+        ];
+        assert_eq!(virtual_cable(outputs), Some("CABLE Input (VB-Audio Virtual Cable)"));
+        assert_eq!(virtual_cable(["Alto-falantes (Realtek(R) Audio)", "Fones de ouvido (USB)"]), None);
+    }
+
+    #[test]
+    fn old_files_get_client_audio_defaults() {
+        // Arquivos da v0.3.0 só tinham capture/playback, usados pelos dois papéis.
+        let cfg = Config::from_toml_str(
+            "name = \"notebook\"\n[audio]\ncapture = \"default\"\nplayback = \"default\"\n",
+        )
+        .unwrap();
+        assert_eq!(cfg.audio.client_playback, "auto");
+        assert_eq!(cfg.audio.client_capture, default_client_capture());
+    }
 
     #[test]
     fn example_config_parses() {
@@ -438,6 +524,7 @@ mod tests {
         assert_eq!(cfg.audio.port, 0);
         assert!(cfg.network.discovery);
         assert!(cfg.client.host.is_none());
+        assert_eq!(cfg.audio.client_playback, "auto");
     }
 
     #[test]
@@ -458,7 +545,11 @@ mod tests {
         let cfg = Config::from_toml_str(&text).unwrap();
         assert!(cfg.client.host.is_none());
         assert!(cfg.client.autostart);
-        assert_eq!(cfg.audio.capture.parse::<DeviceSelector>().unwrap(), DeviceSelector::Loopback(None));
+        assert_eq!(
+            cfg.audio.client_capture.parse::<DeviceSelector>().unwrap(),
+            DeviceSelector::Loopback(None)
+        );
+        assert_eq!(cfg.audio.client_playback.parse::<DeviceSelector>().unwrap(), DeviceSelector::Auto);
     }
 
     #[test]

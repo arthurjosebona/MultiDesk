@@ -299,9 +299,11 @@ fn devices() -> Result<()> {
         }
         println!();
     }
-    println!("* = padrão do sistema. Use parte do nome em `capture`/`playback` no [audio].");
+    println!("* = padrão do sistema. Use parte do nome no [audio]: `capture`/`playback` no host,");
+    println!("  `client_capture`/`client_playback` no cliente. \"none\" desliga a direção;");
+    println!("  client_playback = \"auto\" usa um cabo virtual (ex.: VB-Audio CABLE) se houver.");
     if cfg!(windows) {
-        println!("  Para enviar o som do sistema use capture = \"loopback\" ou \"loopback:<saída>\".");
+        println!("  Para enviar o som do sistema use client_capture = \"loopback\" ou \"loopback:<saída>\".");
     }
     Ok(())
 }

@@ -283,8 +283,8 @@ async fn session(
         Some(socket) if server_audio_port != 0 => {
             let remote = SocketAddr::new(server_addr.ip(), server_audio_port);
             let cfg = AudioLinkConfig {
-                capture: config.audio.capture.parse()?,
-                playback: config.audio.playback.parse()?,
+                capture: config.audio.client_capture.parse()?,
+                playback: config.audio.client_playback.parse()?,
                 target_latency_ms: config.audio.target_latency_ms,
             };
             match tokio::task::spawn_blocking(move || AudioLink::start(socket, remote, audio_keys, cfg))

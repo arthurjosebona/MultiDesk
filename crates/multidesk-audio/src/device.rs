@@ -2,7 +2,7 @@
 
 use cpal::traits::{DeviceTrait, HostTrait};
 use cpal::{Device, SupportedStreamConfig};
-use multidesk_core::config::DeviceSelector;
+use multidesk_core::config::{virtual_cable, DeviceSelector};
 
 use crate::AudioError;
 
@@ -69,11 +69,12 @@ fn find_by_name(devices: impl Iterator<Item = Device>, needle: &str) -> Option<D
     devices.into_iter().find(|d| d.name().map(|n| n.to_lowercase().contains(&needle)).unwrap_or(false))
 }
 
-/// Resolve o dispositivo de captura.
-pub(crate) fn resolve_capture(sel: &DeviceSelector) -> Result<Resolved, AudioError> {
+/// Resolve o dispositivo de captura (`None`: captura desativada).
+pub(crate) fn resolve_capture(sel: &DeviceSelector) -> Result<Option<Resolved>, AudioError> {
     let host = cpal::default_host();
     let (device, loopback) = match sel {
-        DeviceSelector::Default => (
+        DeviceSelector::None => return Ok(None),
+        DeviceSelector::Default | DeviceSelector::Auto => (
             host.default_input_device().ok_or_else(|| AudioError::DeviceNotFound("entrada padrão".into()))?,
             false,
         ),
@@ -109,13 +110,26 @@ pub(crate) fn resolve_capture(sel: &DeviceSelector) -> Result<Resolved, AudioErr
         device.default_input_config().map_err(backend)?
     };
     let label = device.name().unwrap_or_default();
-    Ok(Resolved { device, config, label })
+    Ok(Some(Resolved { device, config, label }))
 }
 
-/// Resolve o dispositivo de reprodução.
-pub(crate) fn resolve_playback(sel: &DeviceSelector) -> Result<Resolved, AudioError> {
+/// Resolve o dispositivo de reprodução (`None`: reprodução desativada).
+pub(crate) fn resolve_playback(sel: &DeviceSelector) -> Result<Option<Resolved>, AudioError> {
     let host = cpal::default_host();
     let device = match sel {
+        DeviceSelector::None => return Ok(None),
+        DeviceSelector::Auto => {
+            let outputs: Vec<Device> = host.output_devices().map_err(backend)?.collect();
+            let names: Vec<String> = outputs.iter().map(|d| d.name().unwrap_or_default()).collect();
+            let Some(chosen) = virtual_cable(names.iter().map(String::as_str)) else {
+                tracing::warn!(
+                    "nenhum cabo de áudio virtual encontrado; o áudio recebido não será reproduzido (instale o VB-Audio Virtual Cable ou escolha um dispositivo)"
+                );
+                return Ok(None);
+            };
+            let i = names.iter().position(|n| n == chosen).unwrap_or_default();
+            outputs.into_iter().nth(i).ok_or_else(|| AudioError::DeviceNotFound(chosen.to_string()))?
+        }
         DeviceSelector::Default => {
             host.default_output_device().ok_or_else(|| AudioError::DeviceNotFound("saída padrão".into()))?
         }
@@ -127,5 +141,5 @@ pub(crate) fn resolve_playback(sel: &DeviceSelector) -> Result<Resolved, AudioEr
     };
     let config = device.default_output_config().map_err(backend)?;
     let label = device.name().unwrap_or_default();
-    Ok(Resolved { device, config, label })
+    Ok(Some(Resolved { device, config, label }))
 }

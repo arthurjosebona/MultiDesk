@@ -119,16 +119,23 @@ fn run_tx_thread(
 ) {
     // --- Reprodução (áudio recebido do par) ---
     let playback = resolve_playback(&cfg.playback).and_then(|r| {
+        let Some(r) = r else { return Ok(None) };
         let fmt = format_of(&r);
         let prime = samples_for_ms(fmt, cfg.target_latency_ms);
         let (producer, consumer) = RingBuffer::<f32>::new(prime * 4);
         let stream = build_playback(&r, consumer, prime)?;
         tracing::info!(device = %r.label, rate = fmt.rate, channels = fmt.channels, "reprodução iniciada");
-        Ok((stream, producer, fmt, prime))
+        Ok(Some((stream, producer, fmt, prime)))
     });
+    let mut wanted = 0;
 
     let rx_thread = match playback {
-        Ok((stream, producer, fmt, prime)) => {
+        Ok(None) => {
+            tracing::info!("reprodução do áudio recebido desativada");
+            None
+        }
+        Ok(Some((stream, producer, fmt, prime))) => {
+            wanted += 1;
             let socket = match socket.try_clone() {
                 Ok(s) => s,
                 Err(e) => {
@@ -150,6 +157,7 @@ fn run_tx_thread(
             }
         }
         Err(e) => {
+            wanted += 1;
             tracing::error!(%e, "reprodução de áudio indisponível");
             None
         }
@@ -157,22 +165,33 @@ fn run_tx_thread(
 
     // --- Captura (áudio enviado ao par) ---
     let capture = resolve_capture(&cfg.capture).and_then(|r| {
+        let Some(r) = r else { return Ok(None) };
         let fmt = format_of(&r);
         // Meio segundo de folga no ring de captura.
         let (producer, consumer) = RingBuffer::<f32>::new(samples_for_ms(fmt, 500));
         let stream = build_capture(&r, producer)?;
         tracing::info!(device = %r.label, rate = fmt.rate, channels = fmt.channels, "captura iniciada");
-        Ok((stream, consumer, fmt))
+        Ok(Some((stream, consumer, fmt)))
     });
     let capture = match capture {
-        Ok(c) => Some(c),
+        Ok(None) => {
+            tracing::info!("envio de áudio desativado");
+            None
+        }
+        Ok(Some(c)) => {
+            wanted += 1;
+            Some(c)
+        }
         Err(e) => {
+            wanted += 1;
             tracing::error!(%e, "captura de áudio indisponível");
             None
         }
     };
 
-    if rx_thread.is_none() && capture.is_none() {
+    // Erro só se alguma direção foi pedida e nenhuma funcionou; com as duas
+    // desativadas de propósito o enlace fica ocioso.
+    if wanted > 0 && rx_thread.is_none() && capture.is_none() {
         let _ = ready.send(Err(AudioError::Backend("nenhuma direção de áudio pôde ser iniciada".into())));
         return;
     }
@@ -284,7 +303,7 @@ fn run_rx(
     let mut device_frame = Vec::new();
     let capacity = producer.buffer().capacity();
     let max_fill = prime * 3;
-    let (mut lost, mut dropped, mut rejected) = (0u64, 0u64, 0u64);
+    let (mut received, mut lost, mut dropped, mut rejected) = (0u64, 0u64, 0u64, 0u64);
 
     while !stop.load(Ordering::Acquire) {
         match socket.recv_from(&mut buf) {
@@ -294,7 +313,13 @@ fn run_rx(
                     continue;
                 }
                 match open_packet(&cipher, &buf[..n]) {
-                    Ok((seq, frame)) => jitter.push(seq, frame),
+                    Ok((seq, frame)) => {
+                        if received == 0 {
+                            tracing::info!(%from, "recebendo áudio do par");
+                        }
+                        received += 1;
+                        jitter.push(seq, frame);
+                    }
                     Err(e) => {
                         rejected += 1;
                         tracing::debug!(%e, "datagrama de áudio rejeitado");
@@ -338,7 +363,7 @@ fn run_rx(
             }
         }
     }
-    tracing::debug!(lost, dropped, rejected, "recepção de áudio encerrada");
+    tracing::info!(received, lost, dropped, rejected, "recepção de áudio encerrada");
 }
 
 fn build_capture(r: &Resolved, producer: Producer<f32>) -> Result<Stream, AudioError> {
