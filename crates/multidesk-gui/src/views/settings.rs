@@ -25,6 +25,10 @@ impl MultideskApp {
                     &mut self.config.client.autostart,
                     "Conectar ao host pareado ao abrir o multidesk (modo cliente)",
                 );
+                ui.checkbox(
+                    &mut self.config.clipboard.enabled,
+                    "Compartilhar a área de transferência (texto e imagens) entre os computadores",
+                );
             });
             ui.add_space(6.0);
 

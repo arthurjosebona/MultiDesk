@@ -11,7 +11,7 @@
 
 use std::io::ErrorKind;
 use std::net::{SocketAddr, UdpSocket};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{mpsc, Arc};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
@@ -33,8 +33,8 @@ use crate::AudioError;
 const TX_POLL: Duration = Duration::from_millis(2);
 /// Timeout de leitura do socket (permite checar o sinal de parada).
 const RX_TIMEOUT: Duration = Duration::from_millis(100);
-/// Janela de reordenação do jitter buffer, em quadros.
-const REORDER_WINDOW: usize = 3;
+/// Janela de reordenação do jitter buffer, em quadros (20 ms).
+const REORDER_WINDOW: usize = 4;
 
 /// Parâmetros de um enlace de áudio.
 #[derive(Debug, Clone)]
@@ -44,11 +44,34 @@ pub struct AudioLinkConfig {
     pub target_latency_ms: u32,
 }
 
+/// Picos de nível do áudio enviado e recebido, para medidores na interface.
+#[derive(Debug, Default)]
+pub struct Levels {
+    sent: AtomicU32,
+    received: AtomicU32,
+}
+
+impl Levels {
+    fn record(slot: &AtomicU32, samples: &[f32]) {
+        let peak = samples.iter().fold(0.0f32, |m, s| m.max(s.abs())).min(1.0);
+        slot.fetch_max(peak.to_bits(), Ordering::Relaxed);
+    }
+
+    /// Picos (0.0–1.0) desde a última leitura: (enviado, recebido).
+    pub fn take(&self) -> (f32, f32) {
+        (
+            f32::from_bits(self.sent.swap(0, Ordering::Relaxed)),
+            f32::from_bits(self.received.swap(0, Ordering::Relaxed)),
+        )
+    }
+}
+
 /// Enlace de áudio ativo. Parar (ou descartar) encerra todas as threads.
 #[derive(Debug)]
 pub struct AudioLink {
     stop: Arc<AtomicBool>,
     threads: Vec<JoinHandle<()>>,
+    levels: Arc<Levels>,
 }
 
 impl AudioLink {
@@ -63,14 +86,16 @@ impl AudioLink {
         cfg: AudioLinkConfig,
     ) -> Result<Self, AudioError> {
         let stop = Arc::new(AtomicBool::new(false));
+        let levels = Arc::new(Levels::default());
         let (ready_tx, ready_rx) = mpsc::channel();
 
         let tx_stop = stop.clone();
+        let tx_levels = levels.clone();
         let tx_thread = thread::Builder::new().name("multidesk-audio-tx".into()).spawn(move || {
-            run_tx_thread(socket, peer, keys, cfg, tx_stop, ready_tx);
+            run_tx_thread(socket, peer, keys, cfg, tx_stop, tx_levels, ready_tx);
         })?;
 
-        let mut link = Self { stop, threads: vec![tx_thread] };
+        let mut link = Self { stop, threads: vec![tx_thread], levels };
         match ready_rx.recv() {
             Ok(Ok(rx_thread)) => {
                 link.threads.extend(rx_thread);
@@ -79,6 +104,11 @@ impl AudioLink {
             Ok(Err(e)) => Err(e),
             Err(_) => Err(AudioError::Backend("thread de áudio terminou durante a inicialização".into())),
         }
+    }
+
+    /// Medidores de nível deste enlace.
+    pub fn levels(&self) -> Arc<Levels> {
+        self.levels.clone()
     }
 
     /// Para o enlace e aguarda as threads.
@@ -115,6 +145,7 @@ fn run_tx_thread(
     keys: AudioKeys,
     cfg: AudioLinkConfig,
     stop: Arc<AtomicBool>,
+    levels: Arc<Levels>,
     ready: ReadySender,
 ) {
     // --- Reprodução (áudio recebido do par) ---
@@ -145,8 +176,9 @@ fn run_tx_thread(
             };
             let rx_keys = keys.rx.clone();
             let rx_stop = stop.clone();
+            let rx_levels = levels.clone();
             let spawned = thread::Builder::new().name("multidesk-audio-rx".into()).spawn(move || {
-                run_rx(socket, peer, rx_keys, producer, fmt, prime, rx_stop);
+                run_rx(socket, peer, rx_keys, producer, fmt, prime, rx_stop, &rx_levels);
             });
             match spawned {
                 Ok(handle) => Some((stream, handle)),
@@ -204,7 +236,7 @@ fn run_tx_thread(
 
     match capture {
         Some((_capture_stream, consumer, fmt)) => {
-            run_tx(&socket, peer, &keys.tx, consumer, fmt, &stop);
+            run_tx(&socket, peer, &keys.tx, consumer, fmt, &stop, &levels);
         }
         None => {
             while !stop.load(Ordering::Acquire) {
@@ -232,13 +264,14 @@ fn run_tx(
     mut consumer: Consumer<f32>,
     fmt: DeviceFormat,
     stop: &AtomicBool,
+    levels: &Levels,
 ) {
     let mut resampler = LinearResampler::new(fmt.rate, SAMPLE_RATE, CHANNELS);
     let mut raw: Vec<f32> = Vec::new();
     let mut stereo: Vec<f32> = Vec::new();
     let mut wire: Vec<f32> = Vec::new();
     let mut seq: u64 = 0;
-    let max_backlog = FRAME_SAMPLES * 10;
+    let max_backlog = FRAME_SAMPLES * 20;
 
     while !stop.load(Ordering::Acquire) {
         let available = consumer.slots();
@@ -266,6 +299,7 @@ fn run_tx(
         }
 
         while wire.len() >= FRAME_SAMPLES {
+            Levels::record(&levels.sent, &wire[..FRAME_SAMPLES]);
             match seal_packet(cipher, seq, &wire[..FRAME_SAMPLES]) {
                 Ok(packet) => {
                     if let Err(e) = socket.send_to(&packet, peer) {
@@ -283,6 +317,7 @@ fn run_tx(
 }
 
 /// Laço de recepção: UDP → jitter buffer → formato do dispositivo → ring.
+#[allow(clippy::too_many_arguments)]
 fn run_rx(
     socket: UdpSocket,
     peer: SocketAddr,
@@ -291,6 +326,7 @@ fn run_rx(
     fmt: DeviceFormat,
     prime: usize,
     stop: Arc<AtomicBool>,
+    levels: &Levels,
 ) {
     if let Err(e) = socket.set_read_timeout(Some(RX_TIMEOUT)) {
         tracing::error!(%e, "não foi possível configurar o socket de áudio");
@@ -346,6 +382,7 @@ fn run_rx(
                     continue;
                 }
             };
+            Levels::record(&levels.received, &frame);
             resampled.clear();
             resampler.process(&frame, &mut resampled);
             device_frame.clear();

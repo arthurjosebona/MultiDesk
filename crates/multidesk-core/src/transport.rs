@@ -29,9 +29,22 @@ pub struct SecureSender<W> {
 }
 
 impl<W: AsyncWrite + Unpin> SecureSender<W> {
+    /// Envia e descarrega imediatamente.
     pub async fn send(&mut self, msg: &ControlMessage) -> Result<()> {
+        self.feed(msg).await?;
+        self.flush().await
+    }
+
+    /// Enfileira sem descarregar; chame [`flush`](Self::flush) depois de um
+    /// lote para mandar tudo em poucos segmentos TCP.
+    pub async fn feed(&mut self, msg: &ControlMessage) -> Result<()> {
         let ciphertext = self.sealer.seal(&msg.encode()?)?;
-        self.sink.send(Bytes::from(ciphertext)).await?;
+        self.sink.feed(Bytes::from(ciphertext)).await?;
+        Ok(())
+    }
+
+    pub async fn flush(&mut self) -> Result<()> {
+        SinkExt::<Bytes>::flush(&mut self.sink).await?;
         Ok(())
     }
 }

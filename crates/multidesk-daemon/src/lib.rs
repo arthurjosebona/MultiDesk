@@ -19,20 +19,22 @@
 use std::collections::HashMap;
 use std::net::{SocketAddr, UdpSocket};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc as std_mpsc, Arc, OnceLock};
+use std::sync::{mpsc as std_mpsc, Arc, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context, Result};
-use multidesk_audio::{AudioLink, AudioLinkConfig};
+use multidesk_audio::{AudioLink, AudioLinkConfig, Levels};
+use multidesk_clipboard::ClipboardHandle;
+use multidesk_core::clipboard::{Assembler, ClipboardContent, Outgoing};
 use multidesk_core::config::{Config, Neighbor, PairedClient};
 use multidesk_core::crypto::{AudioKeys, SharedKey};
 use multidesk_core::discovery::{DiscoveryMessage, HostInfo, MAX_DATAGRAM};
 use multidesk_core::events::{EventSink, ServiceEvent};
 use multidesk_core::pairing::{display_code, new_device_id, PairingCode};
-use multidesk_core::protocol::{ControlMessage, RejectReason};
+use multidesk_core::protocol::{coalesce_mouse_moves, ControlMessage, RejectReason};
 use multidesk_core::topology::{Decision, FocusRouter, RouterAction};
 use multidesk_core::transport::{server_handshake, Admission, Identity, SecureReceiver, SecureSender};
-use multidesk_core::PROTOCOL_VERSION;
+use multidesk_core::{CLIPBOARD_PACE, LATENCY_WARN_MS, METER_INTERVAL, PROTOCOL_VERSION};
 use multidesk_input::capture::{can_suppress, spawn_capture};
 use multidesk_input::inject::Injector;
 use parking_lot::Mutex;
@@ -46,8 +48,11 @@ const PEER_TIMEOUT: Duration = Duration::from_secs(10);
 const PAIR_TIMEOUT: Duration = Duration::from_secs(15);
 /// Portas consecutivas tentadas quando a preferida está ocupada.
 const PORT_ATTEMPTS: u16 = 10;
+/// Máximo de mensagens enviadas num mesmo lote.
+const MAX_BATCH: usize = 64;
 
 type PeerMap = HashMap<Arc<str>, mpsc::UnboundedSender<ControlMessage>>;
+type ClipboardPeers = HashMap<Arc<str>, mpsc::UnboundedSender<Arc<ClipboardContent>>>;
 
 /// Opções de integração para quem embute o servidor (ex.: a GUI).
 #[derive(Debug, Default)]
@@ -73,6 +78,10 @@ struct Shared {
     warp: std_mpsc::Sender<(f64, f64)>,
     audio: Option<AudioContext>,
     events: EventSink,
+    /// Área de transferência local (se o compartilhamento estiver ligado).
+    clipboard: Option<ClipboardHandle>,
+    /// Filas de área de transferência de cada cliente conectado.
+    clip_peers: Mutex<ClipboardPeers>,
 }
 
 struct AudioContext {
@@ -94,6 +103,16 @@ impl Shared {
             .find(|p| p.id == device_id)
             .and_then(|p| SharedKey::from_hex(&p.key).ok())
             .map_or(Admission::Reject(RejectReason::NotPaired), Admission::Key)
+    }
+
+    /// Envia um conteúdo da área de transferência a todos os clientes,
+    /// exceto `except` (de quem ele veio).
+    fn broadcast_clipboard(&self, content: Arc<ClipboardContent>, except: Option<&str>) {
+        for (name, tx) in self.clip_peers.lock().iter() {
+            if Some(&**name) != except {
+                let _ = tx.send(content.clone());
+            }
+        }
     }
 
     fn announce_code(&self) {
@@ -172,6 +191,18 @@ pub async fn run_with(config: Config, options: ServerOptions) -> Result<()> {
     let listener = bind_listener(config.server.listen).await?;
     let local_addr = listener.local_addr()?;
 
+    let clipboard = if config.clipboard.enabled {
+        match multidesk_clipboard::spawn() {
+            Ok(c) => Some(c),
+            Err(e) => {
+                tracing::warn!(%e, "compartilhamento da área de transferência desativado");
+                None
+            }
+        }
+    } else {
+        None
+    };
+
     let ctx = Arc::new(Shared {
         identity: Identity { device_id, name: config.name.clone() },
         paired: Mutex::new(config.server.paired.clone()),
@@ -181,7 +212,12 @@ pub async fn run_with(config: Config, options: ServerOptions) -> Result<()> {
         warp: spawn_warp_thread()?,
         audio,
         events: options.events.clone(),
+        clipboard: clipboard.as_ref().map(|(h, _)| h.clone()),
+        clip_peers: Mutex::new(HashMap::new()),
     });
+    if let Some((_, changes)) = clipboard {
+        tokio::spawn(forward_local_clipboard(changes, Arc::downgrade(&ctx)));
+    }
 
     let hub = capture_hub()?;
     let mut capture_failed = hub.failed.subscribe();
@@ -234,6 +270,25 @@ pub async fn run_with(config: Config, options: ServerOptions) -> Result<()> {
             }
         }
     }
+}
+
+/// Repassa aos clientes o que for copiado neste computador.
+async fn forward_local_clipboard(mut changes: mpsc::UnboundedReceiver<ClipboardContent>, ctx: Weak<Shared>) {
+    while let Some(content) = changes.recv().await {
+        let Some(ctx) = ctx.upgrade() else { return };
+        tracing::debug!(conteudo = %content.describe(), "área de transferência local enviada aos clientes");
+        ctx.broadcast_clipboard(Arc::new(content), None);
+    }
+}
+
+/// Publica a latência medida pelo keep-alive e avisa quando está alta.
+fn report_latency(events: &EventSink, peer: &str, epoch: Instant, sent_ms: u64) {
+    let now = u64::try_from(epoch.elapsed().as_millis()).unwrap_or(u64::MAX);
+    let ms = u32::try_from(now.saturating_sub(sent_ms)).unwrap_or(u32::MAX);
+    if ms > LATENCY_WARN_MS {
+        tracing::warn!(%peer, ms, "latência alta na rede (Wi-Fi instável ou rede congestionada?)");
+    }
+    events.emit(ServiceEvent::Latency { peer: peer.to_string(), ms });
 }
 
 async fn apply_layout_updates(mut layout: watch::Receiver<Vec<Neighbor>>, ctx: Arc<Shared>) {
@@ -421,6 +476,11 @@ async fn handle_connection(stream: TcpStream, addr: SocketAddr, ctx: Arc<Shared>
 
     let (tx, mut outbox) = mpsc::unbounded_channel();
     ctx.peers.lock().insert(name.clone(), tx);
+    let (clip_tx, mut clip_rx) = mpsc::unbounded_channel::<Arc<ClipboardContent>>();
+    let mut clip_open = ctx.clipboard.is_some();
+    if clip_open {
+        ctx.clip_peers.lock().insert(name.clone(), clip_tx);
+    }
     tracing::info!(%addr, peer = %name, width = screen.width, height = screen.height, "cliente conectado");
     ctx.events.emit(ServiceEvent::PeerConnected { name: name.to_string(), addr, screen, placed });
 
@@ -430,27 +490,82 @@ async fn handle_connection(stream: TcpStream, addr: SocketAddr, ctx: Arc<Shared>
             .send(&ControlMessage::Welcome { name: ctx.identity.name.clone(), audio_port: server_audio_port })
             .await?;
 
-        let _audio = start_audio(&ctx, &name, addr, audio_port, audio_keys).await;
+        let audio = start_audio(&ctx, &name, addr, audio_port, audio_keys).await;
+        let levels = audio.as_ref().and_then(AudioGuard::levels);
 
-        let mut keepalive = tokio::time::interval(KEEPALIVE_INTERVAL);
+        // O primeiro ping sai só depois de um intervalo: no início o par ainda está
+        // abrindo o áudio e a medida sairia inflada.
+        let mut keepalive =
+            tokio::time::interval_at(tokio::time::Instant::now() + KEEPALIVE_INTERVAL, KEEPALIVE_INTERVAL);
+        let mut meter = tokio::time::interval(METER_INTERVAL);
+        let mut pace = tokio::time::interval(CLIPBOARD_PACE);
+        pace.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut clip_out = Outgoing::default();
+        let mut clip_in = Assembler::default();
+        let mut batch = Vec::with_capacity(MAX_BATCH);
         let mut last_rx = Instant::now();
         let epoch = Instant::now();
         loop {
             tokio::select! {
-                out = outbox.recv() => match out {
-                    Some(msg) => sender.send(&msg).await?,
-                    None => break,
-                },
+                // Entrada tem prioridade sobre todo o resto.
+                biased;
+                out = outbox.recv() => {
+                    let Some(first) = out else { break };
+                    batch.push(first);
+                    while batch.len() < MAX_BATCH {
+                        match outbox.try_recv() {
+                            Ok(msg) => batch.push(msg),
+                            Err(_) => break,
+                        }
+                    }
+                    // Se a rede atrasou, manda só a posição mais recente do
+                    // cursor em vez de todo o caminho acumulado.
+                    coalesce_mouse_moves(&mut batch);
+                    for msg in batch.drain(..) {
+                        sender.feed(&msg).await?;
+                    }
+                    sender.flush().await?;
+                }
                 incoming = receiver.recv() => {
                     last_rx = Instant::now();
                     match incoming? {
                         ControlMessage::Ping(n) => sender.send(&ControlMessage::Pong(n)).await?,
-                        ControlMessage::Pong(_) => {}
+                        ControlMessage::Pong(n) => report_latency(&ctx.events, &name, epoch, n),
+                        ControlMessage::Clipboard(chunk) => match clip_in.push(chunk) {
+                            Ok(Some(content)) => {
+                                if let Some(local) = &ctx.clipboard {
+                                    tracing::info!(peer = %name, conteudo = %content.describe(), "área de transferência recebida");
+                                    local.set(content.clone());
+                                    ctx.broadcast_clipboard(Arc::new(content), Some(&name));
+                                }
+                            }
+                            Ok(None) => {}
+                            Err(e) => tracing::warn!(peer = %name, %e, "área de transferência recebida inválida"),
+                        },
                         ControlMessage::Bye { reason } => {
                             tracing::info!(peer = %name, %reason, "cliente se despediu");
                             break;
                         }
                         other => tracing::debug!(?other, "mensagem inesperada do cliente"),
+                    }
+                }
+                content = clip_rx.recv(), if clip_open => match content {
+                    Some(content) => {
+                        if let Err(e) = clip_out.replace(&content) {
+                            tracing::warn!(%e, "área de transferência não enviada");
+                        }
+                    }
+                    None => clip_open = false,
+                },
+                _ = pace.tick(), if !clip_out.is_empty() => {
+                    if let Some(chunk) = clip_out.next_chunk() {
+                        sender.send(&ControlMessage::Clipboard(chunk)).await?;
+                    }
+                }
+                _ = meter.tick(), if levels.is_some() => {
+                    if let Some(levels) = &levels {
+                        let (sent, received) = levels.take();
+                        ctx.events.emit(ServiceEvent::AudioLevels { peer: name.to_string(), sent, received });
                     }
                 }
                 _ = keepalive.tick() => {
@@ -462,10 +577,12 @@ async fn handle_connection(stream: TcpStream, addr: SocketAddr, ctx: Arc<Shared>
                 }
             }
         }
+        drop(audio);
         Ok(())
     }
     .await;
 
+    ctx.clip_peers.lock().remove(&name);
     ctx.peers.lock().remove(&name);
     let mut actions = Vec::new();
     let had_focus = {
@@ -545,6 +662,12 @@ struct AudioGuard {
     link: Option<AudioLink>,
     ctx: Arc<Shared>,
     peer: String,
+}
+
+impl AudioGuard {
+    fn levels(&self) -> Option<Arc<Levels>> {
+        self.link.as_ref().map(AudioLink::levels)
+    }
 }
 
 impl Drop for AudioGuard {

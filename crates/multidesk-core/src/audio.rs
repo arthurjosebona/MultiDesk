@@ -24,8 +24,10 @@ use crate::{Error, Result};
 pub const SAMPLE_RATE: u32 = 48_000;
 /// Canais do fio (intercalados).
 pub const CHANNELS: usize = 2;
-/// Duração de um quadro.
-pub const FRAME_MS: u32 = 10;
+/// Duração de um quadro. Com 5 ms o datagrama (≈ 1 KB de PCM16 estéreo)
+/// cabe numa MTU de 1500 bytes: datagramas maiores são fragmentados pelo IP
+/// e, no Wi-Fi, a perda de um fragmento descarta o quadro inteiro.
+pub const FRAME_MS: u32 = 5;
 /// Amostras por canal em um quadro.
 pub const FRAME_SAMPLES_PER_CHANNEL: usize = (SAMPLE_RATE * FRAME_MS / 1000) as usize;
 /// Amostras intercaladas em um quadro.
@@ -253,8 +255,17 @@ mod tests {
 
     #[test]
     fn frame_constants() {
-        assert_eq!(FRAME_SAMPLES_PER_CHANNEL, 480);
-        assert_eq!(FRAME_SAMPLES, 960);
+        assert_eq!(FRAME_SAMPLES_PER_CHANNEL, 240);
+        assert_eq!(FRAME_SAMPLES, 480);
+    }
+
+    #[test]
+    fn a_sealed_frame_fits_in_one_ethernet_mtu() {
+        let keys =
+            SessionKeys::derive(&SharedKey::generate(), &random_nonce(), &random_nonce(), Role::Client);
+        let packet = seal_packet(&keys.audio().tx, u64::MAX, &[0.0; FRAME_SAMPLES]).unwrap();
+        // 1500 de MTU − 20 (IPv4) − 8 (UDP); IPv6 tem 40 de cabeçalho.
+        assert!(packet.len() <= 1500 - 40 - 8, "{} bytes", packet.len());
     }
 
     #[test]

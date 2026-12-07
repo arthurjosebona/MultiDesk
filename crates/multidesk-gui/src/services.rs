@@ -66,6 +66,24 @@ pub struct PeerInfo {
     pub addr: SocketAddr,
     pub screen: ScreenSize,
     pub audio: bool,
+    /// Última ida e volta medida, em ms.
+    pub latency_ms: Option<u32>,
+    pub levels: AudioLevels,
+}
+
+/// Picos de áudio recentes (0.0–1.0), suavizados para exibição.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct AudioLevels {
+    pub sent: f32,
+    pub received: f32,
+}
+
+impl AudioLevels {
+    fn update(&mut self, sent: f32, received: f32) {
+        // Sobe na hora e desce aos poucos, como um medidor de VU.
+        self.sent = sent.max(self.sent * 0.6);
+        self.received = received.max(self.received * 0.6);
+    }
 }
 
 /// Estado do servidor visto pela interface.
@@ -109,6 +127,9 @@ pub struct ClientStatus {
     pub last_error: Option<String>,
     /// O host recusou este computador por não reconhecê-lo.
     pub not_paired: bool,
+    /// Última ida e volta medida com o host, em ms.
+    pub latency_ms: Option<u32>,
+    pub levels: AudioLevels,
 }
 
 /// Resultado da busca de hosts na rede.
@@ -348,7 +369,10 @@ fn apply_server_event(status: &mut ServerStatus, ev: ServiceEvent) {
         ServiceEvent::PairingFailed { name } => status.last_pairing_failure = Some(name),
         ServiceEvent::ClientPaired { .. } => status.last_pairing_failure = None,
         ServiceEvent::PeerConnected { name, addr, screen, .. } => {
-            status.peers.insert(name, PeerInfo { addr, screen, audio: false });
+            status.peers.insert(
+                name,
+                PeerInfo { addr, screen, audio: false, latency_ms: None, levels: AudioLevels::default() },
+            );
         }
         ServiceEvent::PeerDisconnected { name } => {
             status.peers.remove(&name);
@@ -357,6 +381,17 @@ fn apply_server_event(status: &mut ServerStatus, ev: ServiceEvent) {
         ServiceEvent::AudioActive { peer, active } => {
             if let Some(p) = status.peers.get_mut(&peer) {
                 p.audio = active;
+                p.levels = AudioLevels::default();
+            }
+        }
+        ServiceEvent::Latency { peer, ms } => {
+            if let Some(p) = status.peers.get_mut(&peer) {
+                p.latency_ms = Some(ms);
+            }
+        }
+        ServiceEvent::AudioLevels { peer, sent, received } => {
+            if let Some(p) = status.peers.get_mut(&peer) {
+                p.levels.update(sent, received);
             }
         }
         _ => {}
@@ -379,9 +414,15 @@ fn apply_client_event(status: &mut ClientStatus, ev: ServiceEvent) {
         ServiceEvent::ClientDisconnected { reason } => {
             status.state = ClientState::Retrying { reason };
             status.audio = false;
+            status.latency_ms = None;
         }
         ServiceEvent::ClientFocus { active } => status.focus = active,
-        ServiceEvent::AudioActive { active, .. } => status.audio = active,
+        ServiceEvent::AudioActive { active, .. } => {
+            status.audio = active;
+            status.levels = AudioLevels::default();
+        }
+        ServiceEvent::Latency { ms, .. } => status.latency_ms = Some(ms),
+        ServiceEvent::AudioLevels { sent, received, .. } => status.levels.update(sent, received),
         _ => {}
     }
 }

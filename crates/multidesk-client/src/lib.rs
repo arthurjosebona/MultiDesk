@@ -7,7 +7,8 @@
 //! 2. injeta localmente os eventos de mouse/teclado recebidos;
 //! 3. envia o áudio do sistema ao servidor e reproduz o microfone recebido
 //!    em um dispositivo local (tipicamente um cabo de áudio virtual que o
-//!    Discord usa como microfone).
+//!    Discord usa como microfone);
+//! 4. sincroniza a área de transferência com o host (texto e imagens).
 //!
 //! O pareamento com um host novo é feito por [`pair`], com o código de 6
 //! dígitos exibido no host.
@@ -20,6 +21,8 @@ use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Context, Result};
 use multidesk_audio::{AudioLink, AudioLinkConfig};
+use multidesk_clipboard::ClipboardHandle;
+use multidesk_core::clipboard::{Assembler, ClipboardContent, Outgoing};
 use multidesk_core::config::{Config, PairedHost};
 use multidesk_core::crypto::SharedKey;
 use multidesk_core::events::{EventSink, ServiceEvent};
@@ -27,6 +30,7 @@ use multidesk_core::input::{InputEvent, ScreenSize};
 use multidesk_core::pairing::normalize_code;
 use multidesk_core::protocol::{ControlMessage, RejectReason};
 use multidesk_core::transport::{client_handshake, ClientAuth, Identity};
+use multidesk_core::{CLIPBOARD_PACE, LATENCY_WARN_MS, METER_INTERVAL};
 
 use crate::discovery::{discover, with_default_port};
 use multidesk_input::inject::Injector;
@@ -37,6 +41,9 @@ const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(2);
 const PEER_TIMEOUT: Duration = Duration::from_secs(10);
 /// Tempo de espera pelas respostas da descoberta.
 const DISCOVERY_WAIT: Duration = Duration::from_millis(1200);
+
+/// Área de transferência local e o fluxo de mudanças dela.
+type LocalClipboard = (ClipboardHandle, tokio::sync::mpsc::UnboundedReceiver<ClipboardContent>);
 
 /// Comandos para a thread de injeção.
 #[derive(Debug, Clone, Copy)]
@@ -67,6 +74,19 @@ pub async fn run_with(config: Config, server_override: Option<String>, events: E
     let inject = spawn_injector()?;
     let retry = Duration::from_secs(config.client.reconnect_secs.max(1));
     let mut last_known = host.address.clone();
+    // Fica ativa entre reconexões: o que for copiado enquanto o host está
+    // fora do ar é enviado ao reconectar.
+    let mut clipboard: Option<LocalClipboard> = if config.clipboard.enabled {
+        match multidesk_clipboard::spawn() {
+            Ok(c) => Some(c),
+            Err(e) => {
+                tracing::warn!(%e, "compartilhamento da área de transferência desativado");
+                None
+            }
+        }
+    } else {
+        None
+    };
 
     tracing::info!(
         name = %config.name,
@@ -91,7 +111,19 @@ pub async fn run_with(config: Config, server_override: Option<String>, events: E
             Some(server) => {
                 last_known = Some(server.clone());
                 events.emit(ServiceEvent::ClientConnecting { server: server.clone() });
-                match session(&config, &me, &key, &host, &server, screen, &inject, &events).await {
+                match session(
+                    &config,
+                    &me,
+                    &key,
+                    &host,
+                    &server,
+                    screen,
+                    &inject,
+                    &events,
+                    clipboard.as_mut(),
+                )
+                .await
+                {
                     Ok(()) => {
                         tracing::info!("sessão encerrada");
                         "sessão encerrada".to_string()
@@ -199,21 +231,37 @@ fn spawn_injector() -> Result<std_mpsc::Sender<InjectCmd>> {
     let (tx, rx) = std_mpsc::channel::<InjectCmd>();
     std::thread::Builder::new().name("multidesk-inject".into()).spawn(move || {
         let mut injector = Injector::new();
-        while let Ok(cmd) = rx.recv() {
-            let result = match cmd {
-                InjectCmd::Event(ev) => injector.inject(ev),
-                InjectCmd::Warp(x, y) => injector.warp(x, y),
-                InjectCmd::ReleaseAll => {
-                    injector.release_all();
-                    Ok(())
+        let is_move = |c: &InjectCmd| matches!(c, InjectCmd::Event(InputEvent::MouseMove { .. }));
+        let mut batch = Vec::new();
+        while let Ok(first) = rx.recv() {
+            // Se a injeção atrasou, pula posições intermediárias do cursor
+            // (são absolutas: só a última de uma sequência importa).
+            batch.push(first);
+            batch.extend(rx.try_iter());
+            for i in 0..batch.len() {
+                if is_move(&batch[i]) && batch.get(i + 1).is_some_and(is_move) {
+                    continue;
                 }
-            };
-            if let Err(e) = result {
-                tracing::warn!(%e, "falha na injeção");
+                inject_one(&mut injector, batch[i]);
             }
+            batch.clear();
         }
     })?;
     Ok(tx)
+}
+
+fn inject_one(injector: &mut Injector, cmd: InjectCmd) {
+    let result = match cmd {
+        InjectCmd::Event(ev) => injector.inject(ev),
+        InjectCmd::Warp(x, y) => injector.warp(x, y),
+        InjectCmd::ReleaseAll => {
+            injector.release_all();
+            Ok(())
+        }
+    };
+    if let Err(e) = result {
+        tracing::warn!(%e, "falha na injeção");
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -226,6 +274,7 @@ async fn session(
     screen: ScreenSize,
     inject: &std_mpsc::Sender<InjectCmd>,
     events: &EventSink,
+    mut clipboard: Option<&mut LocalClipboard>,
 ) -> Result<()> {
     let stream = tokio::time::timeout(CONNECT_TIMEOUT, TcpStream::connect(server))
         .await
@@ -279,7 +328,7 @@ async fn session(
         other => bail!("resposta inesperada do servidor: {other:?}"),
     };
 
-    let _audio = match audio_socket {
+    let audio = match audio_socket {
         Some(socket) if server_audio_port != 0 => {
             let remote = SocketAddr::new(server_addr.ip(), server_audio_port);
             let cfg = AudioLinkConfig {
@@ -311,13 +360,29 @@ async fn session(
         }
     };
 
-    let mut keepalive = tokio::time::interval(KEEPALIVE_INTERVAL);
+    let levels = audio.as_ref().and_then(|a| a.link.as_ref().map(AudioLink::levels));
+    // O primeiro ping sai só depois de um intervalo: no início o par ainda está
+    // abrindo o áudio e a medida sairia inflada.
+    let mut keepalive =
+        tokio::time::interval_at(tokio::time::Instant::now() + KEEPALIVE_INTERVAL, KEEPALIVE_INTERVAL);
+    let mut meter = tokio::time::interval(METER_INTERVAL);
+    let mut pace = tokio::time::interval(CLIPBOARD_PACE);
+    pace.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut clip_out = Outgoing::default();
+    let mut clip_in = Assembler::default();
+    // O mais recente copiado enquanto desconectado vai ao host agora.
+    if let Some((_, changes)) = clipboard.as_deref_mut() {
+        if let Some(content) = std::iter::from_fn(|| changes.try_recv().ok()).last() {
+            clip_out.replace(&content)?;
+        }
+    }
     let mut last_rx = Instant::now();
     let epoch = Instant::now();
     let send_inject = |cmd| inject.send(cmd).context("thread de injeção encerrada");
 
     loop {
         tokio::select! {
+            biased;
             incoming = receiver.recv() => {
                 last_rx = Instant::now();
                 match incoming? {
@@ -333,12 +398,46 @@ async fn session(
                         events.emit(ServiceEvent::ClientFocus { active: false });
                     }
                     ControlMessage::Ping(n) => sender.send(&ControlMessage::Pong(n)).await?,
-                    ControlMessage::Pong(_) => {}
+                    ControlMessage::Pong(n) => {
+                        let now = u64::try_from(epoch.elapsed().as_millis()).unwrap_or(u64::MAX);
+                        let ms = u32::try_from(now.saturating_sub(n)).unwrap_or(u32::MAX);
+                        if ms > LATENCY_WARN_MS {
+                            tracing::warn!(ms, "latência alta na rede (Wi-Fi instável ou rede congestionada?)");
+                        }
+                        events.emit(ServiceEvent::Latency { peer: host.name.clone(), ms });
+                    }
+                    ControlMessage::Clipboard(chunk) => match clip_in.push(chunk) {
+                        Ok(Some(content)) => {
+                            if let Some((local, _)) = clipboard.as_deref() {
+                                tracing::info!(conteudo = %content.describe(), "área de transferência recebida do host");
+                                local.set(content);
+                            }
+                        }
+                        Ok(None) => {}
+                        Err(e) => tracing::warn!(%e, "área de transferência recebida inválida"),
+                    },
                     ControlMessage::Bye { reason } => {
                         tracing::info!(%reason, "servidor encerrou a sessão");
                         return Ok(());
                     }
                     other => tracing::debug!(?other, "mensagem inesperada do servidor"),
+                }
+            }
+            Some(content) = next_change(&mut clipboard) => {
+                tracing::debug!(conteudo = %content.describe(), "área de transferência local enviada ao host");
+                if let Err(e) = clip_out.replace(&content) {
+                    tracing::warn!(%e, "área de transferência não enviada");
+                }
+            }
+            _ = pace.tick(), if !clip_out.is_empty() => {
+                if let Some(chunk) = clip_out.next_chunk() {
+                    sender.send(&ControlMessage::Clipboard(chunk)).await?;
+                }
+            }
+            _ = meter.tick(), if levels.is_some() => {
+                if let Some(levels) = &levels {
+                    let (sent, received) = levels.take();
+                    events.emit(ServiceEvent::AudioLevels { peer: host.name.clone(), sent, received });
                 }
             }
             _ = keepalive.tick() => {
@@ -349,6 +448,15 @@ async fn session(
                 sender.send(&ControlMessage::Ping(ms)).await?;
             }
         }
+    }
+}
+
+/// Próxima mudança da área de transferência local (nunca termina se o
+/// compartilhamento estiver desligado).
+async fn next_change(clipboard: &mut Option<&mut LocalClipboard>) -> Option<ClipboardContent> {
+    match clipboard.as_deref_mut() {
+        Some((_, changes)) => changes.recv().await,
+        None => std::future::pending().await,
     }
 }
 

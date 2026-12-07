@@ -75,9 +75,11 @@ crates/
     transport.rs     handshake (Connect ou Pair) + canal TCP enquadrado e cifrado
     topology.rs      FocusRouter: máquina de estados de foco entre telas
     audio.rs         formato do fio, PCM16, pacote UDP, remix, resampler, jitter buffer
+    clipboard.rs     conteúdo da área de transferência, fatiamento e remontagem
     config.rs        multidesk.toml, pareamentos, modelos de `init`, DeviceSelector
   multidesk-input/   captura (rdev::grab/listen) e injeção (rdev::simulate)
   multidesk-audio/   cpal + rtrb + UDP: AudioLink bidirecional
+  multidesk-clipboard/ arboard: observa e aplica a área de transferência (thread própria)
   multidesk-daemon/  servidor: listener TCP, sessões, captura → roteador → clientes
   multidesk-client/  cliente: busca do host, pareamento, conexão com reconexão, injeção, áudio
   multidesk-cli/     binário `multidesk` (clap): server, pair, client, hosts, devices, init
@@ -90,7 +92,7 @@ crates/
 ```
 
 Regra de dependência: `core` não depende de nenhum outro crate interno nem de
-APIs de plataforma. `input` e `audio` dependem só de `core`. `daemon` e `client`
+APIs de plataforma. `input`, `audio` e `clipboard` dependem só de `core`. `daemon` e `client`
 compõem os anteriores. `cli` só faz parsing de argumentos e chama `run`; `gui`
 chama `run_with` e acompanha o estado por `multidesk_core::events::ServiceEvent`.
 
@@ -124,13 +126,22 @@ Mantenha estas regras ao alterar o código:
 9. **Eco do reposicionamento**: no `FocusRouter`, o `MouseMove` que confirma o
    warp para a âncora deve passar (`Decision::Pass`) e os deltas são medidos
    a partir da posição ecoada, não da âncora teórica.
-10. **Teclas presas**: o cliente libera teclas e botões pressionados ao
+10. **Latência do mouse**: entrada tem prioridade (`biased`) nos laços de
+    sessão; o host envia em lote (`feed` + um `flush`) e host e cliente
+    aplicam `coalesce_mouse_moves` (posições absolutas: só a última de uma
+    sequência importa). Nada pode represar o canal TCP: a área de
+    transferência vai em pedaços de 16 KiB espaçados por `CLIPBOARD_PACE`.
+    Datagramas de áudio precisam caber numa MTU de 1500 bytes (há teste).
+11. **Área de transferência**: nunca registre o conteúdo (pode ter senhas),
+    só `describe()`. O que é aplicado vindo do par não pode voltar como
+    mudança local (evita eco infinito entre os computadores).
+12. **Teclas presas**: o cliente libera teclas e botões pressionados ao
    receber `Leave` e ao perder a conexão. Preserve esse comportamento.
-11. `unsafe` é proibido no workspace (`unsafe_code = "forbid"`).
-12. **Captura única por processo**: `rdev::grab` só pode ser iniciado uma vez;
+13. `unsafe` é proibido no workspace (`unsafe_code = "forbid"`).
+14. **Captura única por processo**: `rdev::grab` só pode ser iniciado uma vez;
    o daemon usa um `CaptureHub` global que encaminha eventos ao servidor
    ativo. Parar e reiniciar o host na GUI reaproveita a mesma captura.
-13. **GUI não bloqueia**: a thread da interface nunca espera rede ou áudio;
+15. **GUI não bloqueia**: a thread da interface nunca espera rede ou áudio;
     serviços rodam em runtimes próprios e reportam por `EventSink`.
 
 ## Convenções
@@ -150,14 +161,14 @@ Mantenha estas regras ao alterar o código:
 cifrada via TCP → cliente → `Injector` → `rdev::simulate`.
 
 **Áudio:** dispositivo → callback cpal → `rtrb` → thread tx (remix + resample
-para 48 kHz estéreo, quadros de 10 ms, PCM16, ChaCha20-Poly1305) → UDP →
+para 48 kHz estéreo, quadros de 5 ms, PCM16, ChaCha20-Poly1305) → UDP →
 thread rx do par (decifra, `JitterBuffer`, converte ao formato do dispositivo)
 → `rtrb` → callback cpal de reprodução (com pré-enchimento em `target_latency_ms`).
 
 ## Próximos passos sugeridos
 
 - Codec Opus opcional (byte de codec já reservado no pacote).
-- Compartilhamento de área de transferência.
+- Arquivos na área de transferência (CF_HDROP / text/uri-list).
 - Suporte a múltiplos monitores no servidor (layout por monitor).
 - Backend de entrada para Wayland (libei / portal RemoteDesktop).
 - Mixer para áudio de múltiplos clientes simultâneos.

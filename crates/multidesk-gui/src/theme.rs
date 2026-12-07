@@ -127,3 +127,20 @@ pub fn status_line(ui: &mut Ui, text: &str, color: Color32, filled: bool) {
         }
     });
 }
+
+/// Medidor horizontal de nível de áudio (0.0–1.0).
+pub fn level_meter(ui: &mut Ui, label: &str, level: f32) {
+    ui.horizontal(|ui| {
+        ui.add_sized([150.0, 16.0], egui::Label::new(RichText::new(label).color(MUTED).size(12.5)));
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(160.0, 8.0), egui::Sense::hover());
+        let painter = ui.painter();
+        painter.rect_filled(rect, CornerRadius::same(3), ui.visuals().extreme_bg_color);
+        // Escala aproximadamente logarítmica: fala comum aparece bem.
+        let shown = (level.clamp(0.0, 1.0).sqrt() * rect.width()).max(0.0);
+        if shown > 0.5 {
+            let color = if level > 0.9 { WARN } else { OK };
+            let bar = egui::Rect::from_min_size(rect.min, egui::vec2(shown, rect.height()));
+            painter.rect_filled(bar, CornerRadius::same(3), color);
+        }
+    });
+}

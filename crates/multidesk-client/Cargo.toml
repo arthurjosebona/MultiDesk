@@ -12,6 +12,7 @@ repository.workspace = true
 multidesk-core.workspace = true
 multidesk-input.workspace = true
 multidesk-audio.workspace = true
+multidesk-clipboard.workspace = true
 tokio.workspace = true
 anyhow.workspace = true
 tracing.workspace = true

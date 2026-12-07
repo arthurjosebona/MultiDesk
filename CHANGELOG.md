@@ -6,6 +6,32 @@ e o projeto adota [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
 ## [Não lançado]
 
+## [0.4.0] - 2026-12-06
+
+### Adicionado
+- **Área de transferência compartilhada** (texto e imagens PNG) entre host e
+  clientes, nos dois sentidos, com envio em pedaços espaçados para não
+  atrasar o mouse. Novo crate `multidesk-clipboard`; opção em Configurações
+  e `[clipboard] enabled`.
+- Latência da rede (ida e volta do keep-alive) nas telas Host e Cliente, com
+  aviso no log acima de 250 ms.
+- Medidores de nível do áudio enviado e recebido.
+- Aviso quando o lado de gravação do cabo virtual (ex.: "CABLE Output") não é
+  o microfone padrão do Windows — necessário para apps como o WhatsApp — com
+  botão que abre Som → Gravação.
+
+### Alterado
+- Protocolo v3 (incompatível com a v0.3.x).
+- Quadros de áudio de 5 ms: cada datagrama (~1 KB) cabe numa MTU de 1500
+  bytes. Os de 10 ms (~1,9 KB) eram fragmentados pelo IP, e no Wi-Fi a perda
+  de um fragmento derruba o quadro e congestiona a rede.
+
+### Corrigido
+- Travadas e atraso do mouse: o host envia eventos em lote com um único
+  flush, e host e cliente descartam posições intermediárias do cursor quando
+  há atraso (como o Deskflow, que só aplica a posição mais recente), em vez
+  de reproduzir depois todo o caminho acumulado.
+
 ## [0.3.1] - 2026-12-06
 
 ### Corrigido
@@ -114,7 +140,8 @@ Versão inicial do código (tag sem pacotes binários publicados).
   `keygen` e `config-path`.
 - Binário Windows declarado como "DPI aware" (Per-Monitor V2).
 
-[Não lançado]: https://github.com/arthurjosebona/MultiDesk/compare/v0.3.1...HEAD
+[Não lançado]: https://github.com/arthurjosebona/MultiDesk/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/arthurjosebona/MultiDesk/releases/tag/v0.4.0
 [0.3.1]: https://github.com/arthurjosebona/MultiDesk/releases/tag/v0.3.1
 [0.3.0]: https://github.com/arthurjosebona/MultiDesk/releases/tag/v0.3.0
 [0.2.0]: https://github.com/arthurjosebona/MultiDesk/releases/tag/v0.2.0

@@ -17,6 +17,7 @@
 //! - [`events`]: eventos de status para interfaces gráficas.
 
 pub mod audio;
+pub mod clipboard;
 pub mod config;
 pub mod crypto;
 pub mod discovery;
@@ -31,7 +32,15 @@ pub mod transport;
 pub use error::{Error, Result};
 
 /// Versão do protocolo de rede. Incrementar a cada mudança incompatível.
-pub const PROTOCOL_VERSION: u16 = 2;
+pub const PROTOCOL_VERSION: u16 = 3;
+
+/// Intervalo entre pedaços da área de transferência (16 KiB a cada 4 ms ≈
+/// 4 MB/s), para não represar eventos de mouse atrás de uma imagem grande.
+pub const CLIPBOARD_PACE: std::time::Duration = std::time::Duration::from_millis(4);
+/// Intervalo dos medidores de nível de áudio enviados à interface.
+pub const METER_INTERVAL: std::time::Duration = std::time::Duration::from_millis(200);
+/// Ida e volta do keep-alive acima disso é registrada como aviso.
+pub const LATENCY_WARN_MS: u32 = 250;
 
 /// Porta TCP padrão do canal de controle.
 pub const DEFAULT_CONTROL_PORT: u16 = 24800;

@@ -41,6 +41,8 @@ pub struct Config {
     pub audio: AudioConfig,
     #[serde(default)]
     pub network: NetworkConfig,
+    #[serde(default)]
+    pub clipboard: ClipboardConfig,
     /// Chave compartilhada manual da v0.2, substituída pelo pareamento.
     /// Aceita na leitura para não quebrar arquivos antigos; nunca gravada.
     #[serde(default, rename = "secret", skip_serializing)]
@@ -151,6 +153,21 @@ pub struct NetworkConfig {
 impl Default for NetworkConfig {
     fn default() -> Self {
         Self { discovery: true, discovery_port: DEFAULT_DISCOVERY_PORT }
+    }
+}
+
+/// Área de transferência compartilhada.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ClipboardConfig {
+    /// Compartilhar o que é copiado (texto e imagens) entre os computadores.
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+}
+
+impl Default for ClipboardConfig {
+    fn default() -> Self {
+        Self { enabled: true }
     }
 }
 
@@ -309,6 +326,7 @@ impl Config {
             client: ClientConfig::default(),
             audio: AudioConfig::default(),
             network: NetworkConfig::default(),
+            clipboard: ClipboardConfig::default(),
             legacy_secret: None,
         }
     }
@@ -475,6 +493,18 @@ const VIRTUAL_CABLES: &[&str] = &[
     "multidesk", // sink nulo criado no Linux (`module-null-sink sink_name=multidesk`)
 ];
 
+/// Nome do lado de gravação (o "microfone") de um cabo virtual a partir do
+/// nome da saída: "CABLE Input (VB-Audio…)" → "CABLE Output (VB-Audio…)".
+/// Cabos que usam o mesmo nome nos dois lados ficam como estão.
+pub fn cable_recording_side(output: &str) -> String {
+    match output.to_lowercase().find("input") {
+        Some(i) if output.is_char_boundary(i) && output.is_char_boundary(i + 5) => {
+            format!("{}Output{}", &output[..i], &output[i + 5..])
+        }
+        _ => output.to_string(),
+    }
+}
+
 /// Escolhe, entre os nomes das saídas de áudio, o cabo virtual a usar.
 pub fn virtual_cable<'a>(outputs: impl IntoIterator<Item = &'a str>) -> Option<&'a str> {
     let outputs: Vec<&str> = outputs.into_iter().collect();
@@ -503,6 +533,19 @@ mod tests {
         ];
         assert_eq!(virtual_cable(outputs), Some("CABLE Input (VB-Audio Virtual Cable)"));
         assert_eq!(virtual_cable(["Alto-falantes (Realtek(R) Audio)", "Fones de ouvido (USB)"]), None);
+    }
+
+    #[test]
+    fn cable_recording_side_maps_input_to_output() {
+        assert_eq!(
+            cable_recording_side("CABLE Input (VB-Audio Virtual Cable)"),
+            "CABLE Output (VB-Audio Virtual Cable)"
+        );
+        assert_eq!(
+            cable_recording_side("Voicemeeter Input (VB-Audio Voicemeeter VAIO)"),
+            "Voicemeeter Output (VB-Audio Voicemeeter VAIO)"
+        );
+        assert_eq!(cable_recording_side("Line 1 (Virtual Audio Cable)"), "Line 1 (Virtual Audio Cable)");
     }
 
     #[test]

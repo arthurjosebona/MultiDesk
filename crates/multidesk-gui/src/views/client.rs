@@ -43,7 +43,12 @@ impl MultideskApp {
             }
             ui.add_space(6.0);
             theme::section(ui, "Áudio", |ui| {
-                audio_settings(ui, &mut self.config.audio, &mut self.devices, Role::Client);
+                let status = &self.controller.client_status;
+                let levels = status.audio.then_some(status.levels);
+                if levels.is_some() {
+                    ui.ctx().request_repaint_after(Duration::from_millis(200));
+                }
+                audio_settings(ui, &mut self.config.audio, &mut self.devices, Role::Client, levels);
             });
         });
     }
@@ -79,7 +84,17 @@ impl MultideskApp {
                     }
                     match &status.state {
                         ClientState::Connected { server_name, .. } => {
-                            theme::pill(ui, &format!("Conectado a {server_name}"), theme::OK);
+                            let text = match status.latency_ms {
+                                Some(ms) => format!("Conectado a {server_name} · {ms} ms"),
+                                None => format!("Conectado a {server_name}"),
+                            };
+                            let color =
+                                if status.latency_ms.is_some_and(|ms| ms > multidesk_core::LATENCY_WARN_MS) {
+                                    theme::WARN
+                                } else {
+                                    theme::OK
+                                };
+                            theme::pill(ui, &text, color);
                             if status.focus {
                                 theme::pill(ui, "🖱 Recebendo mouse e teclado", theme::INDIGO);
                             }

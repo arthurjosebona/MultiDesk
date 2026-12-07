@@ -20,7 +20,12 @@ impl MultideskApp {
             ui.columns(2, |cols| {
                 self.paired_clients_card(&mut cols[0]);
                 theme::section(&mut cols[1], "Áudio", |ui| {
-                    audio_settings(ui, &mut self.config.audio, &mut self.devices, Role::Host);
+                    let levels =
+                        self.controller.server_status.peers.values().find(|p| p.audio).map(|p| p.levels);
+                    if levels.is_some() {
+                        ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
+                    }
+                    audio_settings(ui, &mut self.config.audio, &mut self.devices, Role::Host, levels);
                 });
             });
         });
@@ -130,6 +135,9 @@ impl MultideskApp {
                         (Some(info), _) => {
                             let mut text =
                                 format!("conectado · {}×{}", info.screen.width, info.screen.height);
+                            if let Some(ms) = info.latency_ms {
+                                text.push_str(&format!(" · {ms} ms"));
+                            }
                             if info.audio {
                                 text.push_str(" · 🔊");
                             }

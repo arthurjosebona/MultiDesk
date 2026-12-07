@@ -74,6 +74,18 @@ pub enum ServiceEvent {
     ClientFocus {
         active: bool,
     },
+    /// Tempo de ida e volta medido pelo keep-alive com um par (o host, no
+    /// cliente), em milissegundos.
+    Latency {
+        peer: String,
+        ms: u32,
+    },
+    /// Nível de pico (0.0–1.0) do áudio enviado e recebido com um par.
+    AudioLevels {
+        peer: String,
+        sent: f32,
+        received: f32,
+    },
 }
 
 /// Destino opcional de eventos; enviar nunca bloqueia nem falha.

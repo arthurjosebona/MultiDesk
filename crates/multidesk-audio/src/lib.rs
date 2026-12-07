@@ -17,7 +17,7 @@ mod device;
 mod link;
 
 pub use device::{list_devices, DeviceInfo};
-pub use link::{AudioLink, AudioLinkConfig};
+pub use link::{AudioLink, AudioLinkConfig, Levels};
 
 use thiserror::Error;
 

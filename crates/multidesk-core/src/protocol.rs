@@ -17,6 +17,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::clipboard::ClipboardChunk;
 use crate::input::{InputEvent, ScreenSize};
 
 /// Tamanho dos nonces de handshake.
@@ -105,6 +106,8 @@ pub enum ControlMessage {
     Paired {
         key: String,
     },
+    /// Qualquer sentido: pedaço de um conteúdo novo da área de transferência.
+    Clipboard(ClipboardChunk),
 }
 
 impl ControlMessage {
@@ -115,11 +118,44 @@ impl ControlMessage {
     pub fn decode(bytes: &[u8]) -> crate::Result<Self> {
         Ok(postcard::from_bytes(bytes)?)
     }
+
+    fn is_mouse_move(&self) -> bool {
+        matches!(self, Self::Input(InputEvent::MouseMove { .. }))
+    }
+}
+
+/// Descarta movimentos de mouse imediatamente seguidos de outro movimento.
+///
+/// As posições são absolutas, então só a última de uma sequência importa.
+/// Quando a rede ou o sistema atrasam, isso evita "reproduzir" depois o
+/// caminho inteiro do cursor (o mesmo efeito do Deskflow ao processar só a
+/// posição mais recente). A ordem relativa a cliques e teclas é mantida.
+pub fn coalesce_mouse_moves(msgs: &mut Vec<ControlMessage>) {
+    let mut kept = Vec::with_capacity(msgs.len());
+    let mut iter = std::mem::take(msgs).into_iter().peekable();
+    while let Some(msg) = iter.next() {
+        if msg.is_mouse_move() && iter.peek().is_some_and(ControlMessage::is_mouse_move) {
+            continue;
+        }
+        kept.push(msg);
+    }
+    *msgs = kept;
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn coalescing_keeps_only_the_last_move_of_each_run() {
+        use crate::input::MouseButton;
+        let mv = |x: f64| ControlMessage::Input(InputEvent::MouseMove { x, y: 0.0 });
+        let click = ControlMessage::Input(InputEvent::Button { button: MouseButton::Left, pressed: true });
+        let mut msgs =
+            vec![mv(1.0), mv(2.0), mv(3.0), click.clone(), mv(4.0), mv(5.0), ControlMessage::Leave];
+        coalesce_mouse_moves(&mut msgs);
+        assert_eq!(msgs, vec![mv(3.0), click, mv(5.0), ControlMessage::Leave]);
+    }
     use crate::input::{KeyCode, MouseButton};
 
     #[test]

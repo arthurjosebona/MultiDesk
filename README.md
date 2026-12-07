@@ -14,6 +14,8 @@ notebook, enquanto o som do notebook toca no mesmo fone.
 
 - 🖱️ **Mouse e teclado contínuos** entre telas, com layout configurável
   (esquerda, direita, acima, abaixo).
+- 📋 **Área de transferência compartilhada**: texto e imagens copiados em um
+  computador ficam disponíveis no outro.
 - 🎧 **Áudio bidirecional** de baixa latência: microfone do principal → cliente
   e áudio do sistema do cliente → fone do principal.
 - 🔢 **Pareamento por código de 6 dígitos**, como no AnyDesk: o host mostra o
@@ -45,7 +47,7 @@ notebook, enquanto o som do notebook toca no mesmo fone.
   o host responde com nome, identificador e a porta TCP em uso.
 - **Controle (TCP, porta preferida 24800):** handshake com a chave do
   pareamento, depois mensagens cifradas com eventos de entrada e sinais de foco.
-- **Áudio (UDP, porta automática):** PCM 16 bits, 48 kHz, estéreo, quadros de 10 ms,
+- **Áudio (UDP, porta automática):** PCM 16 bits, 48 kHz, estéreo, quadros de 5 ms (cada pacote cabe numa MTU),
   cifrados individualmente, com jitter buffer e latência alvo configurável.
 
 ## Instalação
@@ -175,6 +177,11 @@ desktop) e o som do notebook tocar nesse mesmo headset.
    não para os alto-falantes do notebook. Sem cabo instalado, ele não é
    reproduzido no notebook (a tela avisa).
 3. **No Discord do notebook**, selecione `CABLE Output` como microfone.
+   Apps que não deixam escolher o microfone (como o **WhatsApp**) usam o
+   microfone padrão do Windows: defina `CABLE Output` como padrão em
+   Som → Gravação. A aba Cliente avisa quando ele não é o padrão e tem um
+   botão que abre essa tela. Os medidores da aba mostram se o microfone do
+   host está chegando.
    Mantenha a saída do Discord no dispositivo padrão do notebook: o som do
    sistema é enviado ao fone do desktop.
 4. **No desktop**, aba **Host**: "Microfone" é o microfone do headset e "Fone"
@@ -207,6 +214,14 @@ para logs detalhados. `RUST_LOG` também é respeitada.
 Um exemplo completo de configuração está em
 [`config/multidesk.example.toml`](config/multidesk.example.toml).
 
+## Área de transferência
+
+Tudo o que for copiado (texto ou imagem) em um computador fica disponível
+para colar no outro, nos dois sentidos. Imagens grandes são enviadas aos
+poucos para não atrasar o mouse. Desligue em **Configurações** ou com
+`[clipboard] enabled = false`. Arquivos copiados no Explorer ainda não são
+compartilhados.
+
 ## Rede e firewall
 
 Não há portas para configurar: o host prefere a TCP 24800 (ou a próxima livre)
@@ -215,6 +230,13 @@ automáticas. Os instaladores do Windows já liberam os programas no firewall;
 em outros casos, permita o `multidesk`/`multidesk-gui` em redes privadas
 quando o sistema perguntar. Para fixar portas, use **Configurações →
 Avançado** (ou `[server].listen`, `[audio].port` e `[network]` no arquivo).
+
+### Latência
+
+O host e o cliente medem a ida e volta da rede a cada 2 s e mostram o valor
+nas telas Host e Cliente; acima de 250 ms o log registra um aviso. Travadas
+curtas com valores altos indicam Wi-Fi instável: prefira 5 GHz ou cabo em pelo
+menos um dos computadores.
 
 ## Segurança
 
