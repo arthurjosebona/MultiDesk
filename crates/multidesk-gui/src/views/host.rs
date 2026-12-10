@@ -16,6 +16,8 @@ impl MultideskApp {
 
             self.host_status_card(ui);
             ui.add_space(6.0);
+            self.background_card(ui, Some(multidesk_core::config::Role::Host));
+            ui.add_space(6.0);
 
             ui.columns(2, |cols| {
                 self.paired_clients_card(&mut cols[0]);

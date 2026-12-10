@@ -69,23 +69,21 @@
       </Component>
     </ComponentGroup>
 
-    <!-- O atalho principal abre a interface gráfica. Os demais usam a CLI e
-         abrem um console que permanece aberto para exibir logs e erros. -->
+    <!-- O atalho principal abre a interface gráfica (configuração). Os de
+         segundo plano usam a CLI sem manter janela aberta. -->
     <ComponentGroup Id="StartMenu" Directory="AppMenuFolder">
       <Component Id="StartMenuShortcuts">
         <Shortcut Id="GuiShortcut" Name="multidesk"
                   Description="Painel do multidesk: host, cliente, monitores e logs"
                   Target="[INSTALLFOLDER]multidesk-gui.exe"
                   WorkingDirectory="INSTALLFOLDER" Icon="multidesk.ico" />
-        <Shortcut Id="ServerShortcut" Name="multidesk (terminal) - Servidor"
-                  Description="Inicia o multidesk no computador principal"
-                  Target="[System64Folder]cmd.exe"
-                  Arguments='/k ""[INSTALLFOLDER]multidesk.exe" server"'
+        <Shortcut Id="StartShortcut" Name="multidesk - Iniciar em segundo plano"
+                  Description="Roda o host ou o cliente configurado, sem janela"
+                  Target="[INSTALLFOLDER]multidesk.exe" Arguments="start"
                   WorkingDirectory="INSTALLFOLDER" Icon="multidesk.ico" />
-        <Shortcut Id="ClientShortcut" Name="multidesk (terminal) - Cliente"
-                  Description="Inicia o multidesk no computador secundário"
-                  Target="[System64Folder]cmd.exe"
-                  Arguments='/k ""[INSTALLFOLDER]multidesk.exe" client"'
+        <Shortcut Id="StopShortcut" Name="multidesk - Parar segundo plano"
+                  Description="Para o multidesk em segundo plano"
+                  Target="[INSTALLFOLDER]multidesk.exe" Arguments="stop"
                   WorkingDirectory="INSTALLFOLDER" Icon="multidesk.ico" />
         <Shortcut Id="DevicesShortcut" Name="multidesk - Dispositivos de áudio"
                   Description="Lista os dispositivos de áudio disponíveis"

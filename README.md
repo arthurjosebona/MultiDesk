@@ -26,6 +26,10 @@ notebook, enquanto o som do notebook toca no mesmo fone.
   com chave de 256 bits por dispositivo).
 - 🪟 **Interface gráfica** com telas de host e cliente, editor de posição dos
   monitores (arrastar e soltar) e visualizador de logs — além da CLI.
+- 🌙 **Roda em segundo plano, sem janela**: configure uma vez pela interface;
+  depois um duplo clique no `multidesk` (ou o início automático com o
+  Windows) sobe o host ou o cliente lembrando tudo — papel, pareamento,
+  monitores e áudio.
 - 🦀 **Rust**, sem `unsafe`, multiplataforma (Windows e Linux/X11).
 
 > Status: **v0.x — versão de teste**. A base funcional está pronta; veja as
@@ -130,6 +134,34 @@ em um IP para copiá-lo.
 
 As configurações são gravadas no mesmo `multidesk.toml` usado pela CLI.
 
+### Rodar em segundo plano (sem a janela)
+
+A interface só é necessária para **configurar**. Depois de parear e
+posicionar os monitores:
+
+1. Na aba **Host** (ou **Cliente**, no notebook), clique em **Rodar host em
+   segundo plano e fechar**. A janela fecha e o multidesk continua rodando,
+   sem janela e com pouco consumo de memória.
+2. Das próximas vezes, basta **abrir o `multidesk` (terminal) com um duplo
+   clique** — ou o atalho *multidesk - Iniciar em segundo plano* do menu
+   Iniciar. Ele lê o papel lembrado (`role` no `multidesk.toml`), sobe o
+   host ou o cliente escondido e a janelinha do terminal fecha sozinha.
+3. Para nem precisar disso, marque **Iniciar em segundo plano ao entrar no
+   Windows** (aba Configurações → Segundo plano) ou rode
+   `multidesk autostart on`.
+
+Para parar: `multidesk stop` (ou o atalho *multidesk - Parar segundo
+plano*). `multidesk status` mostra se está rodando, e o log fica em
+`multidesk.log`, ao lado do `multidesk.toml`.
+
+Abrir a interface com o serviço rodando é seguro: ela mostra
+"Segundo plano · host" no topo, e o que for salvo nela (monitores,
+pareados, áudio, rede) é aplicado ao serviço automaticamente — layout e
+pareamentos na hora, o resto com um reinício rápido do serviço. Iniciar o
+host ou o cliente **na janela** para o serviço em segundo plano antes, para
+não rodarem dois ao mesmo tempo (é assim que se pareia um computador novo:
+o código aparece na aba Host).
+
 ### Pela linha de comando
 
 #### 1. No computador principal (servidor)
@@ -152,8 +184,11 @@ edge = "right"
 
 ```bash
 multidesk pair      # procura o host na rede e pede o código
-multidesk client    # conecta (das próximas vezes, só este comando)
+multidesk client    # conecta neste terminal
 ```
+
+`server` e `client` também gravam o papel deste computador; das próximas
+vezes, `multidesk start` (ou só `multidesk`) roda em segundo plano.
 
 Se a busca não encontrar o host (redes que bloqueiam broadcast), informe o IP:
 `multidesk pair --server 192.168.0.10`.
@@ -200,9 +235,14 @@ continua capturando mesmo com volume baixo (o mudo pode silenciar a captura).
 
 | Comando                                        | Descrição                                    |
 |------------------------------------------------|----------------------------------------------|
-| `multidesk server`                             | Inicia o host e mostra o código de pareamento |
+| `multidesk` (sem argumentos) ou `multidesk start` | Inicia em segundo plano, sem janela, o papel configurado |
+| `multidesk stop`                               | Para o multidesk em segundo plano            |
+| `multidesk status`                             | Mostra se está rodando, o papel e o log      |
+| `multidesk autostart <on\|off\|status>`         | Início automático ao entrar no Windows/Linux |
+| `multidesk run`                                | Roda o papel configurado neste terminal      |
+| `multidesk server`                             | Roda o host neste terminal e mostra o código de pareamento |
 | `multidesk pair [--server ip] [--code 123456]` | Pareia este computador com um host           |
-| `multidesk client [--server ip]`               | Conecta ao host pareado                      |
+| `multidesk client [--server ip]`               | Conecta ao host pareado neste terminal       |
 | `multidesk hosts`                              | Lista os hosts encontrados na rede local     |
 | `multidesk devices`                            | Lista dispositivos de áudio                  |
 | `multidesk init --role <server\|client>`       | Gera configuração comentada (opcional)       |

@@ -32,6 +32,8 @@ cargo run --bin multidesk -- devices           # lista dispositivos de áudio
 cargo run --bin multidesk -- -v server         # servidor com logs de debug
 cargo run --bin multidesk -- pair             # pareia com o código exibido no host
 cargo run --bin multidesk -- client           # conecta ao host pareado
+cargo run --bin multidesk -- start            # roda o papel lembrado em segundo plano
+cargo run --bin multidesk -- status           # / stop — consulta ou para o segundo plano
 ```
 
 No Linux, o build precisa de: `pkg-config libasound2-dev libx11-dev libxtst-dev libxi-dev`
@@ -76,16 +78,20 @@ crates/
     topology.rs      FocusRouter: máquina de estados de foco entre telas
     audio.rs         formato do fio, PCM16, pacote UDP, remix, resampler, jitter buffer
     clipboard.rs     conteúdo da área de transferência, fatiamento e remontagem
-    config.rs        multidesk.toml, pareamentos, modelos de `init`, DeviceSelector
+    config.rs        multidesk.toml, pareamentos, papel (Role), ReloadKind, DeviceSelector
+    service.rs       controle do segundo plano: socket local + arquivo multidesk.service
   multidesk-input/   captura (rdev::grab/listen) e injeção (rdev::simulate)
   multidesk-audio/   cpal + rtrb + UDP: AudioLink bidirecional
   multidesk-clipboard/ arboard: observa e aplica a área de transferência (thread própria)
   multidesk-daemon/  servidor: listener TCP, sessões, captura → roteador → clientes
   multidesk-client/  cliente: busca do host, pareamento, conexão com reconexão, injeção, áudio
-  multidesk-cli/     binário `multidesk` (clap): server, pair, client, hosts, devices, init
+  multidesk-cli/     binário `multidesk` (clap); sem argumentos = `start`
+    service.rs       laço do serviço (host/cliente), recarga da config, processo oculto
+    autostart.rs     início automático (chave Run no Windows, XDG autostart no Linux)
   multidesk-gui/     binário `multidesk-gui` (egui/eframe 0.38, Rust >= 1.95)
     app.rs           janela: barra de IPs, navegação, barra de status, modo snapshot
     services.rs      Controller: roda servidor/cliente em runtimes tokio próprios
+    background.rs    acompanha, inicia e para o serviço em segundo plano (via CLI)
     logs.rs          camada tracing → buffer exibido na tela de logs
     net.rs           descoberta e ordenação dos IPs locais
     views/           telas host, client, layout (editor de monitores), logs, settings (Avançado)
@@ -93,8 +99,10 @@ crates/
 
 Regra de dependência: `core` não depende de nenhum outro crate interno nem de
 APIs de plataforma. `input`, `audio` e `clipboard` dependem só de `core`. `daemon` e `client`
-compõem os anteriores. `cli` só faz parsing de argumentos e chama `run`; `gui`
-chama `run_with` e acompanha o estado por `multidesk_core::events::ServiceEvent`.
+compõem os anteriores. `cli` faz o parsing de argumentos e roda o serviço (`run_with`) em primeiro
+ou segundo plano; `gui` chama `run_with` e acompanha o estado por
+`multidesk_core::events::ServiceEvent`, e controla o segundo plano chamando o
+executável `multidesk`.
 
 A GUI exige Rust 1.95 (`rust-version` próprio no crate); os demais crates
 mantêm a MSRV 1.80 do workspace.
@@ -143,6 +151,13 @@ Mantenha estas regras ao alterar o código:
    ativo. Parar e reiniciar o host na GUI reaproveita a mesma captura.
 15. **GUI não bloqueia**: a thread da interface nunca espera rede ou áudio;
     serviços rodam em runtimes próprios e reportam por `EventSink`.
+16. **Segundo plano**: só um serviço por configuração (`ControlServer`
+    recusa um segundo). A GUI para o serviço em segundo plano antes de rodar
+    host/cliente na janela. O log do segundo plano vai para arquivo, então
+    nada sensível (código de pareamento, teclas, área de transferência) pode
+    ir para o log. No Windows, nunca leia a saída de `multidesk start` por
+    pipe: o processo oculto herda os handles e a leitura não termina — a GUI
+    usa arquivos temporários.
 
 ## Convenções
 
@@ -166,6 +181,8 @@ thread rx do par (decifra, `JitterBuffer`, converte ao formato do dispositivo)
 → `rtrb` → callback cpal de reprodução (com pré-enchimento em `target_latency_ms`).
 
 ## Próximos passos sugeridos
+
+- Ícone na bandeja do sistema para o serviço em segundo plano.
 
 - Codec Opus opcional (byte de codec já reservado no pacote).
 - Arquivos na área de transferência (CF_HDROP / text/uri-list).

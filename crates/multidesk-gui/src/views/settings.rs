@@ -31,6 +31,8 @@ impl MultideskApp {
                 );
             });
             ui.add_space(6.0);
+            self.background_card(ui, None);
+            ui.add_space(6.0);
 
             theme::section(ui, "Avançado", |ui| {
                 egui::CollapsingHeader::new("Rede e portas").default_open(false).show(ui, |ui| {

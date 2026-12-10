@@ -33,6 +33,11 @@ pub struct Config {
     /// Identificador único deste computador (gerado automaticamente).
     #[serde(default)]
     pub id: String,
+    /// Papel lembrado deste computador: o que `multidesk start` (ou um
+    /// duplo clique no `multidesk`) inicia em segundo plano. Gravado pela
+    /// interface ao iniciar o host ou o cliente.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<Role>,
     #[serde(default)]
     pub server: ServerConfig,
     #[serde(default)]
@@ -322,6 +327,7 @@ impl Config {
         Self {
             name: name.to_string(),
             id: new_device_id(),
+            role: None,
             server: ServerConfig::default(),
             client: ClientConfig::default(),
             audio: AudioConfig::default(),
@@ -347,6 +353,38 @@ impl Config {
         self.server.paired.iter().find(|p| p.id == id).and_then(|p| SharedKey::from_hex(&p.key).ok())
     }
 
+    /// Papel a iniciar em segundo plano: o lembrado ou, em arquivos sem
+    /// `role`, o deduzido dos pareamentos (só um dos lados pareado).
+    pub fn effective_role(&self) -> Option<Role> {
+        self.role.or(match (self.server.paired.is_empty(), self.client.host.is_some()) {
+            (true, true) => Some(Role::Client),
+            (false, false) => Some(Role::Host),
+            _ => None,
+        })
+    }
+
+    /// Como um serviço em execução deve reagir a uma configuração nova.
+    pub fn reload_kind(&self, new: &Config) -> ReloadKind {
+        if self == new {
+            return ReloadKind::None;
+        }
+        let mut a = self.clone();
+        let mut b = new.clone();
+        for c in [&mut a, &mut b] {
+            c.server.neighbors.clear();
+            c.server.paired.clear();
+            // O endereço lembrado do host é gravado pelo próprio cliente.
+            if let Some(h) = c.client.host.as_mut() {
+                h.address = None;
+            }
+        }
+        if a == b {
+            ReloadKind::Live
+        } else {
+            ReloadKind::Restart
+        }
+    }
+
     /// Registra (ou atualiza) um cliente pareado.
     pub fn add_paired_client(&mut self, client: PairedClient) {
         self.server.paired.retain(|p| p.id != client.id);
@@ -356,9 +394,14 @@ impl Config {
     /// Gera um arquivo de configuração comentado para o papel indicado.
     pub fn template(role: TemplateRole, name: &str) -> String {
         let id = new_device_id();
+        let role_name = match role {
+            TemplateRole::Server => "host",
+            TemplateRole::Client => "client",
+        };
         let common = format!(
             r#"name = "{name}"
 id = "{id}"   # gerado automaticamente; não copie para outro computador
+role = "{role_name}"   # o que `multidesk start` inicia em segundo plano
 "#
         );
         match role {
@@ -422,6 +465,49 @@ pub fn default_name() -> String {
         .map(|s| s.trim().to_lowercase())
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "multidesk".into())
+}
+
+/// Papel deste computador.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Role {
+    /// Computador principal (teclado, mouse e headset físicos).
+    Host,
+    /// Computador controlado pelo host.
+    Client,
+}
+
+impl Role {
+    /// Nome exibido ao usuário.
+    pub fn label(self) -> &'static str {
+        match self {
+            Role::Host => "host",
+            Role::Client => "cliente",
+        }
+    }
+}
+
+impl FromStr for Role {
+    type Err = Error;
+
+    fn from_str(s: &str) -> Result<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "host" | "server" => Ok(Role::Host),
+            "client" | "cliente" => Ok(Role::Client),
+            other => Err(Error::Config(format!("papel desconhecido: {other:?}"))),
+        }
+    }
+}
+
+/// Efeito de uma mudança de configuração sobre um serviço em execução.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReloadKind {
+    /// Nada relevante mudou.
+    None,
+    /// Só layout ou pareamentos: aplicado sem reiniciar.
+    Live,
+    /// Áudio, rede, papel etc.: o serviço precisa reiniciar.
+    Restart,
 }
 
 /// Papel para geração de modelo de configuração.
@@ -575,6 +661,7 @@ mod tests {
         let text = Config::template(TemplateRole::Server, "desktop");
         let cfg = Config::from_toml_str(&text).unwrap();
         assert_eq!(cfg.name, "desktop");
+        assert_eq!(cfg.role, Some(Role::Host));
         assert!(is_device_id(&cfg.id));
         assert_eq!(cfg.server.neighbors[0].edge, Edge::Right);
         assert_eq!(cfg.server.listen.port(), DEFAULT_CONTROL_PORT);
@@ -586,6 +673,7 @@ mod tests {
     fn client_template_parses() {
         let text = Config::template(TemplateRole::Client, "notebook");
         let cfg = Config::from_toml_str(&text).unwrap();
+        assert_eq!(cfg.role, Some(Role::Client));
         assert!(cfg.client.host.is_none());
         assert!(cfg.client.autostart);
         assert_eq!(
@@ -640,6 +728,60 @@ mod tests {
         cfg.save(&path).unwrap();
         assert_eq!(Config::load(&path).unwrap(), cfg);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn role_is_remembered_and_inferred() {
+        let mut cfg = Config::new("pc");
+        assert_eq!(cfg.effective_role(), None);
+        cfg.client.host = Some(PairedHost {
+            id: new_device_id(),
+            name: "desktop".into(),
+            key: SharedKey::generate().to_hex(),
+            address: None,
+        });
+        assert_eq!(cfg.effective_role(), Some(Role::Client));
+        cfg.add_paired_client(PairedClient {
+            id: "1".into(),
+            name: "nb".into(),
+            key: SharedKey::generate().to_hex(),
+        });
+        // Pareado dos dois lados: ambíguo sem papel lembrado.
+        assert_eq!(cfg.effective_role(), None);
+        cfg.role = Some(Role::Host);
+        assert_eq!(cfg.effective_role(), Some(Role::Host));
+
+        let text = toml::to_string_pretty(&cfg).unwrap();
+        assert!(text.contains("role = \"host\""));
+        assert_eq!(Config::from_toml_str(&text).unwrap().role, Some(Role::Host));
+        // Sem papel, a chave nem aparece (arquivos antigos continuam iguais).
+        assert!(!toml::to_string(&Config::new("x")).unwrap().contains("role"));
+        assert_eq!("server".parse::<Role>().unwrap(), Role::Host);
+        assert_eq!("Cliente".parse::<Role>().unwrap(), Role::Client);
+        assert!("x".parse::<Role>().is_err());
+    }
+
+    #[test]
+    fn reload_kind_separates_live_changes_from_restarts() {
+        let old = Config::new("desktop");
+        assert_eq!(old.reload_kind(&old.clone()), ReloadKind::None);
+
+        let mut layout = old.clone();
+        layout.server.neighbors.push(Neighbor { name: "nb".into(), edge: Edge::Right });
+        layout.add_paired_client(PairedClient {
+            id: "1".into(),
+            name: "nb".into(),
+            key: SharedKey::generate().to_hex(),
+        });
+        assert_eq!(old.reload_kind(&layout), ReloadKind::Live);
+
+        let mut audio = old.clone();
+        audio.audio.capture = "Headset".into();
+        assert_eq!(old.reload_kind(&audio), ReloadKind::Restart);
+
+        let mut role = old.clone();
+        role.role = Some(Role::Client);
+        assert_eq!(old.reload_kind(&role), ReloadKind::Restart);
     }
 
     #[test]

@@ -30,7 +30,7 @@ use multidesk_core::config::{Config, Neighbor, PairedClient};
 use multidesk_core::crypto::{AudioKeys, SharedKey};
 use multidesk_core::discovery::{DiscoveryMessage, HostInfo, MAX_DATAGRAM};
 use multidesk_core::events::{EventSink, ServiceEvent};
-use multidesk_core::pairing::{display_code, new_device_id, PairingCode};
+use multidesk_core::pairing::{new_device_id, PairingCode};
 use multidesk_core::protocol::{coalesce_mouse_moves, ControlMessage, RejectReason};
 use multidesk_core::topology::{Decision, FocusRouter, RouterAction};
 use multidesk_core::transport::{server_handshake, Admission, Identity, SecureReceiver, SecureSender};
@@ -117,7 +117,9 @@ impl Shared {
 
     fn announce_code(&self) {
         let code = self.pairing.lock().code().to_string();
-        tracing::info!("código de pareamento: {}", display_code(&code));
+        // O código só aparece na tela/terminal do host (pelo evento), nunca
+        // no log: o serviço em segundo plano grava o log em arquivo.
+        tracing::info!("novo código de pareamento disponível na tela do host");
         self.events.emit(ServiceEvent::PairingCode { code });
     }
 

@@ -3,6 +3,10 @@
 *.pdb
 # Configurações locais contêm a chave compartilhada
 multidesk.toml
+# Registro e log do serviço em segundo plano (contém token local)
+multidesk.service
+multidesk.log
+multidesk.log.old
 !config/multidesk.example.toml
 .env
 .idea/

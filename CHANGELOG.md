@@ -6,6 +6,39 @@ e o projeto adota [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
 ## [Não lançado]
 
+## [0.5.0] - 2026-12-10
+
+### Adicionado
+- **Segundo plano sem janela**: a interface passa a ser só para configurar.
+  O botão **Rodar em segundo plano e fechar** (abas Host, Cliente e
+  Configurações) entrega o serviço ao `multidesk` (CLI), que roda escondido
+  e com log em `multidesk.log`. Das próximas vezes basta um duplo clique no
+  `multidesk` — sem argumentos ele equivale a `multidesk start`.
+- O papel do computador fica lembrado em `role = "host" | "client"` no
+  `multidesk.toml`. É gravado ao iniciar o host ou o cliente (pela interface,
+  por `server`/`client` ou por `pair`); arquivos antigos têm o papel deduzido
+  dos pareamentos.
+- Comandos `multidesk start`, `stop`, `status`, `run` e
+  `autostart on|off|status`. O início automático usa a chave `Run` do
+  usuário no Windows e `~/.config/autostart` no Linux; também há uma opção na
+  interface.
+- O serviço em segundo plano aplica sozinho o que for salvo na interface:
+  layout e pareados na hora, áudio/rede/papel com um reinício rápido. Em
+  segundo plano, falhas do host são tentadas de novo a cada 5 s.
+- A interface mostra "Segundo plano · host/cliente" no topo e, ao iniciar o
+  host ou o cliente na janela, para antes o serviço em segundo plano (só um
+  roda por vez; um segundo `start` não duplica o serviço).
+- Atalhos "Iniciar em segundo plano" e "Parar segundo plano" no menu Iniciar
+  (instaladores `.exe` e `.msi`), no lugar dos atalhos de terminal. O
+  desinstalador para o serviço e remove o início automático.
+
+### Alterado
+- O código de pareamento não aparece mais no log (só na tela da interface e
+  no terminal de `multidesk server`), já que o log em segundo plano vai para
+  arquivo.
+- Arquivos `multidesk.toml` com `role` não são lidos pela v0.4.x (o protocolo
+  de rede não mudou: v0.4.0 e v0.5.0 conectam entre si).
+
 ## [0.4.0] - 2026-12-06
 
 ### Adicionado
@@ -140,7 +173,8 @@ Versão inicial do código (tag sem pacotes binários publicados).
   `keygen` e `config-path`.
 - Binário Windows declarado como "DPI aware" (Per-Monitor V2).
 
-[Não lançado]: https://github.com/arthurjosebona/MultiDesk/compare/v0.4.0...HEAD
+[Não lançado]: https://github.com/arthurjosebona/MultiDesk/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/arthurjosebona/MultiDesk/releases/tag/v0.5.0
 [0.4.0]: https://github.com/arthurjosebona/MultiDesk/releases/tag/v0.4.0
 [0.3.1]: https://github.com/arthurjosebona/MultiDesk/releases/tag/v0.3.1
 [0.3.0]: https://github.com/arthurjosebona/MultiDesk/releases/tag/v0.3.0

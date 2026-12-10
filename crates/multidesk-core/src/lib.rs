@@ -15,6 +15,7 @@
 //! - [`audio`]: formato de fio, codec PCM, resampler e jitter buffer.
 //! - [`config`]: arquivo de configuração TOML.
 //! - [`events`]: eventos de status para interfaces gráficas.
+//! - [`service`]: controle do serviço em segundo plano (status/parar).
 
 pub mod audio;
 pub mod clipboard;
@@ -26,6 +27,7 @@ pub mod events;
 pub mod input;
 pub mod pairing;
 pub mod protocol;
+pub mod service;
 pub mod topology;
 pub mod transport;
 

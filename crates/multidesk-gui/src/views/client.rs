@@ -38,6 +38,8 @@ impl MultideskApp {
 
             if self.config.client.host.is_some() && !self.client_ui.repair {
                 self.client_status_card(ui);
+                ui.add_space(6.0);
+                self.background_card(ui, Some(multidesk_core::config::Role::Client));
             } else {
                 self.pairing_card(ui);
             }

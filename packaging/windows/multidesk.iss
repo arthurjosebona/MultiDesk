@@ -59,11 +59,11 @@ Source: "{#RootDir}\CHANGELOG.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#RootDir}\config\multidesk.example.toml"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-; Atalho principal: interface gráfica. Os atalhos "(terminal)" usam a CLI e
-; abrem um console que permanece aberto.
+; Atalho principal: interface gráfica (configuração). "Iniciar/Parar em
+; segundo plano" usam a CLI sem manter janela aberta.
 Name: "{group}\multidesk"; Filename: "{app}\{#GuiExe}"; WorkingDir: "{app}"; Comment: "Painel do multidesk: host, cliente, monitores e logs"
-Name: "{group}\multidesk (terminal) - Servidor"; Filename: "{cmd}"; Parameters: "/k """"{app}\{#AppExe}"" server"""; WorkingDir: "{app}"; IconFilename: "{app}\{#AppExe}"
-Name: "{group}\multidesk (terminal) - Cliente"; Filename: "{cmd}"; Parameters: "/k """"{app}\{#AppExe}"" client"""; WorkingDir: "{app}"; IconFilename: "{app}\{#AppExe}"
+Name: "{group}\multidesk - Iniciar em segundo plano"; Filename: "{app}\{#AppExe}"; Parameters: "start"; WorkingDir: "{app}"; IconFilename: "{app}\{#AppExe}"; Comment: "Roda o host ou o cliente configurado, sem janela"
+Name: "{group}\multidesk - Parar segundo plano"; Filename: "{app}\{#AppExe}"; Parameters: "stop"; WorkingDir: "{app}"; IconFilename: "{app}\{#AppExe}"
 Name: "{group}\multidesk - Dispositivos de áudio"; Filename: "{cmd}"; Parameters: "/k """"{app}\{#AppExe}"" devices"""; WorkingDir: "{app}"; IconFilename: "{app}\{#AppExe}"
 Name: "{group}\Leia-me"; Filename: "{app}\README.md"
 Name: "{group}\{cm:UninstallProgram,{#AppName}}"; Filename: "{uninstallexe}"
@@ -78,12 +78,26 @@ Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""m
 Filename: "{app}\{#GuiExe}"; Description: "Abrir o multidesk"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]
+Filename: "{app}\{#AppExe}"; Parameters: "stop"; Flags: runhidden waituntilterminated; RunOnceId: "StopBackground"
+Filename: "{app}\{#AppExe}"; Parameters: "autostart off"; Flags: runhidden waituntilterminated; RunOnceId: "RemoveAutostart"
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""multidesk"" program=""{app}\{#AppExe}"""; Flags: runhidden; RunOnceId: "RemoveFirewallRule"
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""multidesk-gui"" program=""{app}\{#GuiExe}"""; Flags: runhidden; RunOnceId: "RemoveGuiFirewallRule"
 
 [Code]
 const
   EnvKey = 'SYSTEM\CurrentControlSet\Control\Session Manager\Environment';
+
+// Para o multidesk em segundo plano antes de substituir os executáveis.
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Exe: string;
+  Code: Integer;
+begin
+  Result := '';
+  Exe := ExpandConstant('{app}\{#AppExe}');
+  if FileExists(Exe) then
+    Exec(Exe, 'stop', '', SW_HIDE, ewWaitUntilTerminated, Code);
+end;
 
 function NeedsAddPath(Dir: string): Boolean;
 var

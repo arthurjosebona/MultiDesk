@@ -6,8 +6,10 @@ a configuração é lida e gravada em "multidesk.toml" nesta mesma pasta, em
 vez de %APPDATA%\multidesk. Assim a pasta pode ser levada em um pendrive.
 
 Primeiros passos:
-  multidesk init --role server      (computador principal)
-  multidesk init --role client --secret <chave>   (computador secundário)
-  multidesk server  |  multidesk client
+  1. Abra o multidesk-gui.exe, pareie e posicione os monitores.
+  2. Clique em "Rodar em segundo plano e fechar".
+  3. Das próximas vezes, basta um duplo clique no multidesk.exe: ele roda
+     sem janela o papel lembrado (host ou cliente). Para parar:
+     multidesk stop
 
 Apague este arquivo para voltar a usar a configuração do perfil do usuário.

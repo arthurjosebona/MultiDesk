@@ -2,12 +2,14 @@
 //!
 //! Reúne em uma janela o host (servidor), o cliente, o editor de posição dos
 //! monitores e os logs. Usa os mesmos crates da CLI e o mesmo arquivo de
-//! configuração.
+//! configuração. Depois de configurado, o computador pode rodar sem a
+//! janela: o botão "Rodar em segundo plano" entrega o serviço à CLI.
 
 // Em release, não abre um console junto com a janela no Windows.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
+mod background;
 mod logs;
 mod net;
 mod services;

@@ -7,9 +7,10 @@ use std::time::{Duration, Instant};
 
 use egui::{Align, Color32, Layout, RichText, TextureHandle};
 use multidesk_audio::DeviceInfo;
-use multidesk_core::config::{default_name, Config};
+use multidesk_core::config::{default_name, Config, Role};
 use multidesk_core::input::ScreenSize;
 
+use crate::background::{Background, Outcome};
 use crate::logs::{LogBuffer, LogControl};
 use crate::net::LocalIps;
 use crate::services::{ClientState, Controller};
@@ -121,6 +122,15 @@ pub struct MultideskApp {
     pub(crate) confirm_forget: Option<String>,
     pub(crate) layout: LayoutEditor,
     pub(crate) detected_screen: Option<ScreenSize>,
+    /// Serviço em segundo plano (CLI) desta mesma configuração.
+    pub(crate) background: Background,
+    /// Início automático da interface aguardando a primeira consulta ao
+    /// segundo plano (para não rodar host/cliente duas vezes).
+    pending_autostart: bool,
+    /// Papel a iniciar aqui assim que o segundo plano terminar de parar.
+    pending_start: Option<Role>,
+    /// Fechar a janela quando o segundo plano confirmar o início.
+    close_after_start: bool,
     toast: Option<(String, Color32, Instant)>,
     logo: Option<TextureHandle>,
     snapshot: Option<Snapshot>,
@@ -161,6 +171,7 @@ impl MultideskApp {
             pending: Arc::new(AtomicBool::new(false)),
         });
 
+        let background = Background::new(config_path.clone());
         let mut app = Self {
             saved: if first_run { Config { name: String::new(), ..config.clone() } } else { config.clone() },
             config,
@@ -176,6 +187,10 @@ impl MultideskApp {
             confirm_forget: None,
             layout: LayoutEditor::default(),
             detected_screen,
+            background,
+            pending_autostart: false,
+            pending_start: None,
+            close_after_start: false,
             toast: None,
             logo: load_logo(&cc.egui_ctx),
             snapshot,
@@ -188,15 +203,84 @@ impl MultideskApp {
                 theme::ACCENT,
             );
         }
-        if app.snapshot.is_none() {
-            if app.config.server.autostart {
-                app.start_server();
-            } else if app.config.client.autostart && app.config.client.host.is_some() {
-                app.tab = Tab::Client;
-                app.start_client();
+        // O início automático espera a primeira consulta ao segundo plano.
+        app.pending_autostart = app.snapshot.is_none();
+        app
+    }
+
+    /// Acompanha o serviço em segundo plano e conclui ações pendentes.
+    fn poll_background(&mut self, ctx: &egui::Context) {
+        if self.pending_autostart && self.background.state().checked {
+            self.pending_autostart = false;
+            if let Some(s) = self.background.running() {
+                if s.role == Role::Client {
+                    self.tab = Tab::Client;
+                }
+                self.notify(
+                    format!(
+                        "O multidesk já está rodando em segundo plano como {}. Iniciar aqui o interrompe.",
+                        s.role.label()
+                    ),
+                    theme::ACCENT,
+                );
+            } else if self.config.server.autostart {
+                self.start_server();
+            } else if self.config.client.autostart && self.config.client.host.is_some() {
+                self.tab = Tab::Client;
+                self.start_client();
             }
         }
-        app
+        match self.background.take_outcome() {
+            Some(Outcome::Started) => {
+                if std::mem::take(&mut self.close_after_start) {
+                    tracing::info!("serviço entregue ao segundo plano; fechando a janela");
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                } else {
+                    self.notify("Rodando em segundo plano.", theme::OK);
+                }
+            }
+            Some(Outcome::Stopped) => match self.pending_start.take() {
+                Some(Role::Host) => self.start_server(),
+                Some(Role::Client) => self.start_client(),
+                None => self.notify("Segundo plano parado.", theme::MUTED),
+            },
+            Some(Outcome::Failed(e)) => {
+                self.pending_start = None;
+                self.close_after_start = false;
+                self.notify(e, theme::ERROR);
+            }
+            None => {}
+        }
+    }
+
+    /// Para o serviço em segundo plano, se houver, antes de iniciar `role`
+    /// nesta janela. Retorna `true` se é preciso esperar.
+    fn defer_until_background_stops(&mut self, role: Role) -> bool {
+        if self.background.running().is_none() {
+            return false;
+        }
+        self.pending_start = Some(role);
+        self.background.stop();
+        self.notify("Parando o multidesk em segundo plano para iniciar aqui…", theme::ACCENT);
+        true
+    }
+
+    /// Grava o papel, entrega o serviço à CLI em segundo plano e fecha a
+    /// janela quando ele confirmar.
+    pub(crate) fn run_in_background(&mut self, role: Role) {
+        if role == Role::Client && self.config.client.host.is_none() {
+            self.notify("Pareie com um host antes de rodar o cliente em segundo plano.", theme::WARN);
+            return;
+        }
+        self.config.role = Some(role);
+        if !self.save_config() {
+            return;
+        }
+        // Libera portas e dispositivos de áudio para o processo em segundo plano.
+        self.controller.stop_server();
+        self.controller.stop_client();
+        self.close_after_start = true;
+        self.background.start();
     }
 
     /// Aplica uma mudança que deve ir direto para o disco (pareamentos),
@@ -234,6 +318,11 @@ impl MultideskApp {
     }
 
     pub(crate) fn start_server(&mut self) {
+        if self.defer_until_background_stops(Role::Host) {
+            return;
+        }
+        // O último papel usado é o que roda em segundo plano depois.
+        self.config.role = Some(Role::Host);
         if !self.save_config() {
             return;
         }
@@ -248,6 +337,10 @@ impl MultideskApp {
             self.notify("Pareie com um host antes de conectar.", theme::WARN);
             return;
         }
+        if self.defer_until_background_stops(Role::Client) {
+            return;
+        }
+        self.config.role = Some(Role::Client);
         if !self.save_config() {
             return;
         }
@@ -306,6 +399,10 @@ impl MultideskApp {
     }
 
     fn status_pills(&self, ui: &mut egui::Ui) {
+        let background = self.background.running();
+        if let Some(s) = background {
+            theme::pill(ui, &format!("Segundo plano · {}", s.role.label()), theme::INDIGO);
+        }
         let c = &self.controller.client_status;
         if self.controller.client_running() {
             match &c.state {
@@ -332,7 +429,7 @@ impl MultideskApp {
             };
             theme::pill(ui, &text, if n > 0 { theme::OK } else { theme::ACCENT });
         }
-        if !self.controller.server_running() && !self.controller.client_running() {
+        if !self.controller.server_running() && !self.controller.client_running() && background.is_none() {
             theme::pill(ui, "Parado", theme::MUTED);
         }
     }
@@ -445,6 +542,7 @@ impl eframe::App for MultideskApp {
             self.notify(format!("\"{name}\" pareado! Posicione-o na aba Monitores."), theme::OK);
         }
         let ctx = ui.ctx().clone();
+        self.poll_background(&ctx);
         self.drive_snapshot(&ctx);
         // Mantém status, IPs e logs atualizados sem consumir CPU à toa.
         ctx.request_repaint_after(Duration::from_millis(250));
